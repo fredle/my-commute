@@ -3,6 +3,7 @@
 // there are no accounts, emails or passwords.
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { AnalyseFailure, type Analyst } from "./analyse.ts";
 import { AttestFailure, type AppAttest } from "./attest.ts";
 import type { Commutes } from "./commutes.ts";
 import type { Store } from "./db.ts";
@@ -17,6 +18,7 @@ export interface ApiDeps {
   tfl: TflConfig;
   health?: Health;
   attest?: AppAttest;
+  analyst?: Analyst;
   log: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -32,13 +34,15 @@ class HttpFailure extends Error {
 }
 
 const MAX_BODY = 32 * 1024;
+/** The setup summary is bigger than anything else the app sends. */
+const MAX_ANALYSE_BODY = 64 * 1024;
 
-async function readBody(req: IncomingMessage): Promise<Buffer> {
+async function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Buffer> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY) throw new HttpFailure(413, "Body too large");
+    if (size > max) throw new HttpFailure(413, "Body too large");
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks);
@@ -52,8 +56,8 @@ function parseJson(body: Buffer): unknown {
   }
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  return parseJson(await readBody(req));
+async function readJson(req: IncomingMessage, max = MAX_BODY): Promise<unknown> {
+  return parseJson(await readBody(req, max));
 }
 
 /** What App Attest refusing a request looks like to the app: 403, and "attest again" when that helps. */
@@ -172,6 +176,19 @@ export function createApi(deps: ApiDeps) {
       if (typeof body?.atWork !== "boolean") throw new HttpFailure(400, "atWork must be true or false");
       store.setPresence(user, body.atWork, Date.now());
       return { ok: true };
+    }
+
+    // AI setup analysis. Nothing about the request or the answer is stored or logged.
+    if (path === "/v1/setup/status" && method === "GET") return { enabled: deps.analyst !== undefined };
+    if (path === "/v1/setup/analyse" && method === "POST") {
+      if (!deps.analyst) throw new HttpFailure(503, "AI analysis is switched off");
+      const body = (await readJson(req, MAX_ANALYSE_BODY)) as { summary?: unknown } | null;
+      try {
+        return { proposal: await deps.analyst.analyse(user, body?.summary) };
+      } catch (error) {
+        if (error instanceof AnalyseFailure) throw new HttpFailure(error.status, error.message);
+        throw error;
+      }
     }
 
     const config = store.getUser(user);

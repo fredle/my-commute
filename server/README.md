@@ -54,6 +54,7 @@ one upstream call.
 | `TFL_APP_KEY` | no | From api-portal.tfl.gov.uk. |
 | `APP_ATTEST` | no | `log` (default): Apple App Attest is checked and reported but never blocks. `required`: installs that haven't attested are refused. `off`. Needs `data/apple-app-attest-root.pem`. |
 | `ANTHROPIC_API_KEY` | no | Turns on the AI layer (`src/advisor.ts`): one practical sentence about a new problem, from the problem text and train times only. `ADVICE_MODEL` overrides the model (default `claude-haiku-5-5`). Cached, capped at 120 calls an hour, and never delays a push. |
+| `ANALYSIS_MODEL` | no | Model for the AI setup analysis (`src/analyse.ts`, needs `ANTHROPIC_API_KEY`). Default `claude-sonnet-5-5`. Capped at 3 analyses per install per 24 hours. |
 | `DATABASE_PATH` | no | Default `commute.db`; `/data/commute.db` in Docker. |
 | `PORT` | no | Default 8080. |
 
@@ -137,6 +138,12 @@ SHA-256.
 | `PUT /v1/commutes/:id/token` `{token}` | The activity's update token |
 | `POST /v1/commutes/:id/events` `{region, kind}` | A geofence crossing |
 | `DELETE /v1/commutes/:id` | Stop |
+| `GET /v1/setup/status` | `{enabled}`: whether AI setup analysis is on (an Anthropic key is set) |
+| `POST /v1/setup/analyse` `{summary}` | AI setup analysis: returns `{proposal}`. 400 bad summary, 429 over 3 a day, 503 switched off, 502 model failed. Body up to 64 KB |
+
+### AI setup analysis
+
+When the user previews and approves it, the app sends a small summary of their recorded commutes: per day, times, minutes and station names and codes, plus their current setup. It contains no coordinates, no user ID and no free text. The server validates it strictly, asks Claude (`ANALYSIS_MODEL`) to interpret it, validates and clamps the answer (a proposed change station must be one named in the summary) and returns it. Nothing is stored, cached or logged: only day and station counts, the status and the duration. The only state kept is an in-memory count of analyses per install for the daily limit.
 
 ## What's stored
 

@@ -55,6 +55,7 @@ final class Geofences: NSObject, ObservableObject, CLLocationManagerDelegate {
         Task {
             let monitor = await CLMonitor("commute")
             self.monitor = monitor
+            VisitRecorder.shared.start()
             await update(ConfigStore.shared.config)
             do {
                 for try await event in await monitor.events {

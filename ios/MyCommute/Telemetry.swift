@@ -27,7 +27,7 @@ final class Telemetry: ObservableObject {
     @Published var isEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
-            if !isEnabled { clear() }
+            if isEnabled { VisitRecorder.shared.start() } else { clear() }
         }
     }
 
@@ -54,6 +54,7 @@ final class Telemetry: ObservableObject {
 
     func clear() {
         events = []
+        StopLog.shared.clear()
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
     }
 

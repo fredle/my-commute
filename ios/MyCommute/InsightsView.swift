@@ -6,6 +6,8 @@ struct InsightsSection: View {
     @ObservedObject private var store = ConfigStore.shared
     @State private var dismissed: Set<String> = Set(UserDefaults.standard.stringArray(forKey: Self.dismissedKey) ?? [])
 
+    @State private var setupAvailable = false
+
     private static let dismissedKey = "dismissedSuggestions"
 
     private func token(_ s: Suggestion) -> String { "\(s.id)|\(s.title)" }
@@ -27,6 +29,13 @@ struct InsightsSection: View {
 
             if telemetry.isEnabled && suggestions.isEmpty {
                 Text("Watching your commutes: \(CommuteInsights.daysObserved(telemetry.events)) days so far. Suggestions appear after about a week.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            if telemetry.isEnabled && setupAvailable {
+                NavigationLink("Set up with AI analysis") { SetupAssistantView() }
+                Text("Sends a summary of your recorded commutes, only if you approve it.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -58,6 +67,7 @@ struct InsightsSection: View {
             }
         } header: {
             Text("Learned from your commutes")
+                .task { setupAvailable = await Backend.setupAvailable() }
         } footer: {
             Text("Recorded only on this phone: the times you cross your home, work and station areas. Nothing is sent to our server. Turning this off deletes it.")
         }

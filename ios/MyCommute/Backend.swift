@@ -121,12 +121,27 @@ enum Backend {
         let _: Empty? = try await sendAllowingEmpty("DELETE", "/v1/commutes/\(commuteId)")
     }
 
+    /// Whether the server's AI set-up analysis is switched on. False on any error.
+    static func setupAvailable() async -> Bool {
+        struct Status: Decodable { let enabled: Bool }
+        let status: Status? = try? await send("GET", "/v1/setup/status")
+        return status?.enabled ?? false
+    }
+
+    /// Sends the summary the user approved; returns a proposal for them to review.
+    static func analyse(_ summary: SetupSummary) async throws -> SetupProposal {
+        struct Request: Encodable { let summary: SetupSummary }
+        struct Response: Decodable { let proposal: SetupProposal }
+        let response: Response = try await send("POST", "/v1/setup/analyse", body: Request(summary: summary), timeout: 90)
+        return response.proposal
+    }
+
     // MARK: Plumbing
 
     private static func send<T: Decodable>(
-        _ method: String, _ path: String, body: (any Encodable)? = nil, signed: Bool = false
+        _ method: String, _ path: String, body: (any Encodable)? = nil, signed: Bool = false, timeout: TimeInterval = 20
     ) async throws -> T {
-        guard let value: T = try await sendAllowingEmpty(method, path, body: body, signed: signed) else {
+        guard let value: T = try await sendAllowingEmpty(method, path, body: body, signed: signed, timeout: timeout) else {
             throw Failure(status: 0, message: "The server sent nothing back.")
         }
         return value
@@ -135,14 +150,14 @@ enum Backend {
     /// `signed` sends an App Attest assertion over the body. If the server says the install
     /// needs attesting (a new one, or it lost our key), attest again and retry once.
     private static func sendAllowingEmpty<T: Decodable>(
-        _ method: String, _ path: String, body: (any Encodable)? = nil, signed: Bool = false
+        _ method: String, _ path: String, body: (any Encodable)? = nil, signed: Bool = false, timeout: TimeInterval = 20
     ) async throws -> T? {
         guard let url = URL(string: path, relativeTo: baseURL) else { throw URLError(.badURL) }
         let encoded = try body.map { try JSONEncoder().encode($0) }
         for attempt in 0..<2 {
             var request = URLRequest(url: url)
             request.httpMethod = method
-            request.timeoutInterval = 20
+            request.timeoutInterval = timeout
             request.setValue("Bearer \(identity())", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             if let encoded {
