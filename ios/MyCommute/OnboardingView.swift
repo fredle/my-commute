@@ -29,7 +29,7 @@ struct OnboardingView: View {
                 } header: {
                     Text("1 · Where you live and work")
                 } footer: {
-                    Text("These stay on your phone. Only an area about 100 m across around home is sent to our server, to work out drive times.")
+                    Text("These stay on your phone. Only an area about 100 m across around home is sent to our server, to work out drive times. Looking up nearby stations sends a rounded area about 1 km across.")
                 }
 
                 Section {
@@ -76,7 +76,7 @@ struct OnboardingView: View {
                 } header: {
                     Text("4 · Know where you are")
                 } footer: {
-                    Text("Used only to notice when you leave home, reach a station or arrive, so the Live Activity can move on and stop by itself. There's no tracking in between, and your location is never sent anywhere. Without it, you'll need to stop each commute yourself.")
+                    Text("Used only to notice when you leave home, reach a station or arrive, so the Live Activity can move on and stop by itself. There's no tracking in between, and your location itself never leaves your phone: only which place you've reached (such as being at work) is sent. Without it, you'll need to stop each commute yourself.")
                 }
 
                 Section {

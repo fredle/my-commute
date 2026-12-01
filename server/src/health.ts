@@ -29,10 +29,17 @@ export class Health {
   private pushFailures: Failure[] = [];
   private pushOkAt = 0;
   private credentialFailure: Failure | null = null;
+  private readonly notes = new Map<string, string>();
   private readonly feeds = new Map<string, { run: number; last: Failure | null }>();
 
   constructor(clock: () => number = Date.now) {
     this.clock = clock;
+  }
+
+  /** A standing problem (a missing key, say) that stays until `text` is null. */
+  note(key: string, text: string | null): void {
+    if (text === null) this.notes.delete(key);
+    else this.notes.set(key, text);
   }
 
   /** A push to APNs. Pushes to a token Apple says is dead say nothing about us: don't record them. */
@@ -64,7 +71,7 @@ export class Health {
   /** Empty when all is well. Short, plain lines: they end up in the owner's inbox. */
   problems(): string[] {
     const now = this.clock();
-    const out: string[] = [];
+    const out: string[] = [...this.notes.values()];
 
     const cred = this.credentialFailure;
     if (cred && now - cred.at < CREDENTIAL_MS) {

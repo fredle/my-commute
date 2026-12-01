@@ -81,7 +81,8 @@ export class Store implements PlatformHistory {
       CREATE TABLE IF NOT EXISTS presence (
         user_id TEXT PRIMARY KEY,
         at_work INTEGER NOT NULL,
-        updated INTEGER NOT NULL
+        updated INTEGER NOT NULL,
+        left_work INTEGER
       );
       CREATE TABLE IF NOT EXISTS attest_keys (
         user_id TEXT PRIMARY KEY,
@@ -100,6 +101,12 @@ export class Store implements PlatformHistory {
         PRIMARY KEY (station, time, destination, date)
       );
     `);
+    // A database made before `left_work` existed: add it. Fails harmlessly when it's already there.
+    try {
+      this.db.exec("ALTER TABLE presence ADD COLUMN left_work INTEGER");
+    } catch {
+      /* already present */
+    }
   }
 
   getUser(id: string): UserConfig | null {
@@ -127,17 +134,28 @@ export class Store implements PlatformHistory {
   setPresence(userId: string, atWork: boolean, now: number): void {
     this.db
       .prepare(
-        `INSERT INTO presence (user_id, at_work, updated) VALUES (?, ?, ?)
-         ON CONFLICT (user_id) DO UPDATE SET at_work = excluded.at_work, updated = excluded.updated`,
+        `INSERT INTO presence (user_id, at_work, updated, left_work) VALUES (?, ?, ?, NULL)
+         ON CONFLICT (user_id) DO UPDATE SET
+           left_work = CASE
+             WHEN excluded.at_work = 0 AND presence.at_work = 1 THEN excluded.updated
+             WHEN excluded.at_work = 1 THEN NULL
+             ELSE presence.left_work END,
+           at_work = excluded.at_work,
+           updated = excluded.updated`,
       )
       .run(userId, atWork ? 1 : 0, now);
   }
 
-  getPresence(userId: string): { atWork: boolean; updated: number } | null {
-    const row = this.db.prepare("SELECT at_work, updated FROM presence WHERE user_id = ?").get(userId) as
-      | { at_work: number; updated: number }
+  /** `leftWork` is when it last went from at work to not at work, if it did. */
+  getPresence(userId: string): { atWork: boolean; updated: number; leftWork: number | null } | null {
+    const row = this.db.prepare("SELECT at_work, updated, left_work FROM presence WHERE user_id = ?").get(userId) as
+      | { at_work: number; updated: number; left_work: number | null }
       | undefined;
-    return row ? { atWork: row.at_work === 1, updated: row.updated } : null;
+    return row ? { atWork: row.at_work === 1, updated: row.updated, leftWork: row.left_work } : null;
+  }
+
+  deleteCommute(id: string): void {
+    this.db.prepare("DELETE FROM commutes WHERE id = ?").run(id);
   }
 
   /** The App Attest key an install proved it holds. A new attestation replaces the old key. */

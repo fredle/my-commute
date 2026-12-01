@@ -255,6 +255,7 @@ export class AppAttest {
   readonly mode: AttestMode;
   private readonly opts: AppAttestOptions;
   private readonly challenges = new Map<string, { user: string; expires: number }>();
+  private readonly byUser = new Map<string, string>();
 
   constructor(opts: AppAttestOptions) {
     this.mode = opts.mode;
@@ -268,10 +269,19 @@ export class AppAttest {
   /** A one-time challenge for `user` to attest against. */
   challenge(user: string): string {
     const now = this.now().getTime();
-    for (const [c, v] of this.challenges) if (v.expires < now) this.challenges.delete(c);
-    if (this.challenges.size > 10_000) this.challenges.clear();
+    for (const [c, v] of this.challenges) {
+      if (v.expires < now) {
+        this.challenges.delete(c);
+        if (this.byUser.get(v.user) === c) this.byUser.delete(v.user);
+      }
+    }
+    // One live challenge per install, so minting tokens and asking for challenges can't push real
+    // installs' challenges out.
+    const old = this.byUser.get(user);
+    if (old) this.challenges.delete(old);
     const challenge = randomBytes(32).toString("base64url");
     this.challenges.set(challenge, { user, expires: now + CHALLENGE_TTL_MS });
+    this.byUser.set(user, challenge);
     return challenge;
   }
 

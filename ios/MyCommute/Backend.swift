@@ -94,8 +94,10 @@ enum Backend {
         return result.stations
     }
 
+    /// Coordinates are rounded to about a kilometre before they leave the phone: enough to list
+    /// the nearest stations, not enough to find a front door or a desk.
     static func stationsNear(latitude: Double, longitude: Double) async throws -> [Station] {
-        let result: Stations = try await send("GET", String(format: "/v1/stations?near=%.4f,%.4f", latitude, longitude))
+        let result: Stations = try await send("GET", String(format: "/v1/stations?near=%.2f,%.2f", latitude, longitude))
         return result.stations
     }
 

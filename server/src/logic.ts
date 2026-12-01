@@ -179,6 +179,14 @@ export function makeState(input: StateInput): ContentState {
       }
     }
     changeAt = departures[0]?.arrive ?? null;
+    // At the station you board the train that is about to leave, which has dropped off the list
+    // by then: use the first one not yet gone, not the one after it.
+    if (change && input.stage === "atStation") {
+      const boarding = train.services
+        .filter((s) => !s.cancelled && s.expected !== null && s.arrival != null && s.expected >= nowSec - 60)
+        .sort((a, b) => (a.expected as number) - (b.expected as number))[0];
+      changeAt = boarding?.arrival ?? changeAt;
+    }
   }
 
   const { plan, leaveNow } =
@@ -254,24 +262,26 @@ function makePlan(input: StateInput, departures: Departure[]): { plan: string | 
   return { leaveNow, plan: `Leave by ${c(leaveBy)}${leg ? ` (${leg})` : ""} for ${trains}.` };
 }
 
-/** What a plan alert compares: the trains on offer and whether it's time to go, not the wording. */
-export function planKey(state: ContentState | null): string {
-  if (!state) return "";
-  return `${state.leaveNow}|${state.departures
-    .slice(0, 2)
-    .map((d) => `${d.time}:${d.onward?.time ?? ""}`)
-    .join(",")}`;
-}
-
 /** Same content, ignoring when it was worked out. */
 export function sameContent(a: ContentState, b: ContentState): boolean {
   return JSON.stringify({ ...a, updated: 0 }) === JSON.stringify({ ...b, updated: 0 });
 }
 
+/**
+ * A problem with its changing numbers smoothed, so "6 min late" turning into "7 min late"
+ * isn't news but crossing into a new band is. Train and kind stay in the key.
+ */
+export function problemKey(problem: string): string {
+  return problem
+    .replace(/(\d+) min late/g, (_m, n: string) => `${Math.floor(Number(n) / 5) * 5}+ min late`)
+    .replace(/Drive \d+ min \(\+(\d+)\)/, (_m, extra: string) => `Drive slow ${Math.floor(Number(extra) / 5) * 5}+`)
+    .replace(/([Nn]ext train) \d{2}:\d{2}/, "$1");
+}
+
 /** Problems in `next` that weren't in `previous`: worth an alert, not just a quiet update. */
 export function newProblems(previous: ContentState | null, next: ContentState): string[] {
-  const seen = new Set(previous?.problems ?? []);
-  return next.problems.filter((p) => !seen.has(p));
+  const seen = new Set((previous?.problems ?? []).map(problemKey));
+  return next.problems.filter((p) => !seen.has(problemKey(p)));
 }
 
 export function clock(unixSeconds: number, timeZone: string): string {

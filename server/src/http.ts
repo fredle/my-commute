@@ -86,6 +86,7 @@ function limiter(perMinute: number) {
 export function createApi(deps: ApiDeps) {
   const { store, commutes } = deps;
   const limit = limiter(60);
+  const ipLimit = limiter(300);
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -102,6 +103,10 @@ export function createApi(deps: ApiDeps) {
       return { ok: problems.length === 0, problems };
     }
 
+    // Behind Cloudflare every request carries the caller's address. Tokens are free to make, so a
+    // per-token budget alone doesn't stop one machine minting thousands of them.
+    const ip = req.headers["cf-connecting-ip"];
+    if (typeof ip === "string") ipLimit(ip);
     const user = userId(req);
     limit(user);
 
@@ -160,16 +165,17 @@ export function createApi(deps: ApiDeps) {
       }
     }
 
-    const config = store.getUser(user);
-    if (!config) throw new HttpFailure(409, "Send your settings (PUT /v1/me) first");
-
-    // The phone crossed the work geofence: the return commute starts only while it's there.
+    // The phone crossed the work geofence: the return commute starts only while it's there. It can
+    // arrive before the settings do (they are sent a second later), so it needs no settings row.
     if (path === "/v1/presence" && method === "PUT") {
       const body = (await readJson(req)) as { atWork?: unknown } | null;
       if (typeof body?.atWork !== "boolean") throw new HttpFailure(400, "atWork must be true or false");
       store.setPresence(user, body.atWork, Date.now());
       return { ok: true };
     }
+
+    const config = store.getUser(user);
+    if (!config) throw new HttpFailure(409, "Send your settings (PUT /v1/me) first");
 
     if (path === "/v1/status" && method === "GET") {
       const direction = validate.direction(url.searchParams.get("direction"));

@@ -249,6 +249,10 @@ final class ConfigStore: ObservableObject {
         try await Backend.deleteMe()
         syncTask?.cancel()
         UserDefaults.standard.removeObject(forKey: Self.configKey)
+        // Everything else the app remembers about you.
+        for key in [Self.tokenKey, "geofenceKey", "dismissedSuggestions", "telemetryEnabled"] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         Backend.forgetIdentity()
         await AppAttestClient.shared.forget()
         Telemetry.shared.clear()

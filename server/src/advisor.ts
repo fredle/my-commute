@@ -1,8 +1,8 @@
 // A small AI layer for the cases rules can't read well: when a commute has a problem,
 // one short, practical sentence on what to do about it ("the Reading to Paddington line
 // is blocked, so take the Elizabeth line from Twyford"). It is off unless an API key is
-// set, runs only when a problem is new, is cached, capped, and never delays or blocks a
-// push: if it is slow or fails, the push goes without it.
+// set, runs only when a problem is new, is cached and capped. A push waits for it at
+// most four seconds: if it is slower than that or fails, the push goes without it.
 //
 // Privacy: the model sees station names, train times and the feeds' own wording. Never
 // a user ID, a location, or anything about the person.
@@ -61,7 +61,8 @@ export class Advisor {
         headers: { "x-api-key": this.apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
         body: JSON.stringify({
           model: this.model,
-          max_tokens: 120,
+          // Room for the model to think before it answers; the answer itself is one sentence.
+          max_tokens: 1024,
           system: SYSTEM,
           messages: [
             {

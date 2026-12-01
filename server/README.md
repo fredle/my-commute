@@ -140,7 +140,13 @@ SHA-256.
 
 ## What's stored
 
-Per install: time zone, home rounded to 3 decimal places (about 100 m), the two
-stations, the weekly schedule and alert preferences, and the push-to-start token. Work
-location is never sent. Per commute: its stage, its activity token and the last state
-pushed. Finished commutes are deleted after 7 days.
+Per install: time zone, home rounded to 3 decimal places (about 100 m), the stations
+(and the change station), the weekly schedule and alert preferences, and the
+push-to-start token. Work location is never sent, only whether the phone is at work
+(`presence`: true or false, and when it last changed) so the return commute starts from
+the office. Per commute: its stage, its activity token and the last state pushed.
+Finished commutes are deleted after 7 days. Per install, once App Attest is on: the
+public key the device proved it holds (`attest_keys`). `platforms_seen` records which
+platform each train used and holds nothing about users. "Delete my data" removes the
+settings, commutes, presence and attest key. The nearby-stations search is sent a
+coordinate rounded to about 1 km; the server doesn't store it.

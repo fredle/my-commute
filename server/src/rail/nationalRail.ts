@@ -39,8 +39,19 @@ export interface BoardDTO {
   nrccMessages?: { Value?: string; value?: string }[] | null;
 }
 
-export async function snapshot(config: NationalRailConfig, from: string, to: string, now: Date): Promise<TrainSnapshot> {
-  const url = `${config.baseUrl}/GetDepBoardWithDetails/${encodeURIComponent(from)}?numRows=9&filterCrs=${encodeURIComponent(to)}&filterType=to&timeWindow=120`;
+/**
+ * `offsetMinutes` starts the board that long from now, for a station you reach later on
+ * (the change): without it a long first leg ends the board before you get there.
+ */
+export async function snapshot(
+  config: NationalRailConfig,
+  from: string,
+  to: string,
+  now: Date,
+  offsetMinutes = 0,
+): Promise<TrainSnapshot> {
+  const offset = offsetMinutes > 0 ? `&timeOffset=${Math.min(119, Math.floor(offsetMinutes))}` : "";
+  const url = `${config.baseUrl}/GetDepBoardWithDetails/${encodeURIComponent(from)}?numRows=10&filterCrs=${encodeURIComponent(to)}&filterType=to${offset}&timeWindow=120`;
   const board = await fetchJson<BoardDTO>(url, { headers: { "x-apikey": config.apiKey }, ttlSeconds: 45 });
   return parseBoard(board, now, to);
 }

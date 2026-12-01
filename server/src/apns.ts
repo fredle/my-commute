@@ -41,6 +41,8 @@ export function startPayload(attributes: ActivityAttributes, state: ContentState
       event: "start",
       "content-state": state,
       "attributes-type": "CommuteAttributes",
+      // Asks iOS to hand the app this activity's update token, so later pushes can reach it.
+      "input-push-token": 1,
       attributes,
       alert: { title: alert.title, body: alert.body },
       "stale-date": now + STALE_SECONDS,

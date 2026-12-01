@@ -8,7 +8,7 @@ import { bankHolidays } from "./bankHolidays.ts";
 import type { CommuteRow, Store } from "./db.ts";
 import type { DriveTimes } from "./drive.ts";
 import type { Health } from "./health.ts";
-import { clock, makeState, needs, newProblems, planKey, sameContent } from "./logic.ts";
+import { clock, makeState, needs, newProblems, sameContent } from "./logic.ts";
 import { applyHistory } from "./platforms.ts";
 import * as nationalRail from "./rail/nationalRail.ts";
 import type { NationalRailConfig } from "./rail/nationalRail.ts";
@@ -23,6 +23,8 @@ const REFRESH_SECONDS = 120;
 const HEARTBEAT_SECONDS = 300;
 /** "At work" is believed this long after the phone last said so (it only reports crossings). */
 const PRESENCE_HOURS = 16;
+/** Walking out of work a little before the start time still counts as being there for it. */
+const LEFT_RECENTLY_MINUTES = 20;
 
 export interface Deps {
   store: Store;
@@ -78,8 +80,13 @@ export class Commutes {
     this.deps = deps;
   }
 
-  private async trains(route: { from: Station; to: Station }, now: Date): Promise<TrainSnapshot> {
-    const snap = await this.liveTrains(route, now);
+  /** Scheduled starts skipped because the phone wasn't at work, logged once per user a day. */
+  private readonly skipLogged = new Set<string>();
+  /** After a failed push-to-start, not before this time (Unix ms), per user and day. */
+  private readonly retryAfter = new Map<string, number>();
+
+  private async trains(route: { from: Station; to: Station }, now: Date, offsetMinutes = 0): Promise<TrainSnapshot> {
+    const snap = await this.liveTrains(route, now, offsetMinutes);
     // Only the National Rail feed has timetabled times that identify a train from day to day.
     if (route.from.network === "nr" && route.to.network === "nr" && this.deps.nationalRail) {
       try {
@@ -91,10 +98,10 @@ export class Commutes {
     return snap;
   }
 
-  private async liveTrains(route: { from: Station; to: Station }, now: Date): Promise<TrainSnapshot> {
+  private async liveTrains(route: { from: Station; to: Station }, now: Date, offsetMinutes: number): Promise<TrainSnapshot> {
     if (route.from.network === "nr" && route.to.network === "nr") {
       if (this.deps.nationalRail) {
-        return nationalRail.snapshot(this.deps.nationalRail, route.from.id, route.to.id, now);
+        return nationalRail.snapshot(this.deps.nationalRail, route.from.id, route.to.id, now, offsetMinutes);
       }
       // No National Rail feed: TfL covers the stations on the Elizabeth line and Overground.
       const [from, to] = await Promise.all(
@@ -130,9 +137,10 @@ export class Commutes {
   ): Promise<ContentState> {
     const plan = journey(config, direction);
     const want = needs(direction, stage, plan?.via != null);
-    const leg = (i: number) =>
+    const nowSec = Math.floor(now.getTime() / 1000);
+    const leg = (i: number, offsetMinutes = 0) =>
       plan && want.trains
-        ? this.trains(plan.legs[i]!, now).then(
+        ? this.trains(plan.legs[i]!, now, offsetMinutes).then(
             (snap) => {
               this.deps.health?.feed("trains", true);
               return snap;
@@ -144,24 +152,32 @@ export class Commutes {
             },
           )
         : null;
+    const drivePromise = want.drive
+      ? this.driveTime(config, direction).then(
+          (estimate) => {
+            if (estimate) this.deps.health?.feed("drive", true);
+            return estimate;
+          },
+          (e: unknown) => {
+            this.deps.log("drive failed", { error: String(e) });
+            this.deps.health?.feed("drive", false, String(e));
+            return null;
+          },
+        )
+      : null;
     // Once on the first train only the second leg matters.
-    const [train, change, drive] = await Promise.all([
-      plan?.via && stage === "onTrain" ? null : leg(0),
-      plan?.via ? leg(1) : null,
-      want.drive
-        ? this.driveTime(config, direction).then(
-            (estimate) => {
-              if (estimate) this.deps.health?.feed("drive", true);
-              return estimate;
-            },
-            (e: unknown) => {
-              this.deps.log("drive failed", { error: String(e) });
-              this.deps.health?.feed("drive", false, String(e));
-              return null;
-            },
-          )
-        : null,
-    ]);
+    const train = plan?.via && stage === "onTrain" ? null : await leg(0);
+    let offset = 0;
+    if (plan?.via) {
+      // Start the second board when you reach the change station, so a long first leg can't push
+      // the onward trains past the end of it.
+      const arrivals = (train?.services ?? [])
+        .filter((s) => !s.cancelled && s.arrival != null && (s.expected ?? s.scheduled) >= nowSec)
+        .map((s) => s.arrival as number);
+      const arrive = stage === "onTrain" ? (previous?.changeAt ?? null) : arrivals.length > 0 ? Math.min(...arrivals) : null;
+      if (arrive !== null) offset = Math.max(0, Math.floor((arrive + plan.changeMinutes * 60 - nowSec) / 300) * 5);
+    }
+    const [change, drive] = await Promise.all([plan?.via ? leg(1, offset) : null, drivePromise]);
     return makeState({
       direction,
       stage,
@@ -213,7 +229,15 @@ export class Commutes {
       for (const entry of dueEntries(user.config, now, holidays)) {
         // The way home starts only from the office. If the phone isn't there yet (or has
         // left already), skip; it can still start later in the grace window if it arrives.
-        if (entry.direction === "toHome" && user.config.requireAtWork && !this.atWork(user.id, now)) continue;
+        if (entry.direction === "toHome" && user.config.requireAtWork && !this.atWork(user.id, now)) {
+          const key = `${user.id}|${localTime(now, user.config.timeZone).date}`;
+          if (!this.skipLogged.has(key)) {
+            if (this.skipLogged.size > 1000) this.skipLogged.clear();
+            this.skipLogged.add(key);
+            this.deps.log("return commute held: the phone has not said it is at work");
+          }
+          continue;
+        }
         await this.startScheduled(user.id, user.config, entry.direction, now).catch((e: unknown) =>
           this.deps.log("scheduled start failed", { error: String(e) }),
         );
@@ -225,11 +249,14 @@ export class Commutes {
     const id = randomUUID();
     const attributes = attributesFor(config, id, direction);
     if (!attributes || !config.pushToStartToken || !this.deps.apns) return;
+    const dayKey = localTime(now, config.timeZone).date;
+    const retryKey = `${userId}|${direction}|${dayKey}`;
+    if ((this.retryAfter.get(retryKey) ?? 0) > now.getTime()) return;
     const inserted = this.deps.store.insertCommute({
       id,
       userId,
       direction,
-      dayKey: localTime(now, config.timeZone).date,
+      dayKey,
       started: now.getTime(),
       ends: now.getTime() + MAX_HOURS[direction] * 3_600_000,
       stage: "beforeLeaving",
@@ -258,9 +285,17 @@ export class Commutes {
     this.deps.log("push-to-start", { status: result.status, reason: result.reason });
     if (result.ok) {
       this.deps.store.updateCommute(id, { lastState: state, lastPush: now.getTime() });
-    } else {
+    } else if (result.gone) {
       this.deps.store.updateCommute(id, { ended: now.getTime() });
-      if (result.gone) this.deps.store.putUser(userId, { ...config, pushToStartToken: null });
+      // Re-read the settings: the user may have changed them, or deleted themselves, since this tick began.
+      const current = this.deps.store.getUser(userId);
+      if (current) this.deps.store.putUser(userId, { ...current, pushToStartToken: null });
+    } else {
+      // A network or Apple hiccup: free today's slot so a later tick can try again while it is still in
+      // the grace window, rather than losing the whole commute to one failed push.
+      this.deps.store.deleteCommute(id);
+      this.retryAfter.set(retryKey, now.getTime() + 60_000);
+      if (this.retryAfter.size > 1000) this.retryAfter.clear();
     }
   }
 
@@ -273,7 +308,9 @@ export class Commutes {
 
   private atWork(userId: string, now: Date): boolean {
     const p = this.deps.store.getPresence(userId);
-    return p !== null && p.atWork && now.getTime() - p.updated < PRESENCE_HOURS * 3_600_000;
+    if (!p) return false;
+    if (p.atWork) return now.getTime() - p.updated < PRESENCE_HOURS * 3_600_000;
+    return p.leftWork !== null && now.getTime() - p.leftWork < LEFT_RECENTLY_MINUTES * 60_000;
   }
 
   /** Adds the AI layer's one-liner when there is a problem to advise on, reusing the last while it stands. */
@@ -299,6 +336,14 @@ export class Commutes {
   /** The app reports the update token of an activity it now shows. */
   setActivityToken(commute: CommuteRow, token: string): void {
     this.deps.store.updateCommute(commute.id, { activityToken: token });
+    // The commute ended before the phone got round to sending its token: end that activity too,
+    // or it would sit on the Lock Screen with nothing left to update it.
+    const user = commute.ended ? this.deps.store.getUser(commute.userId) : null;
+    if (user && this.deps.apns) {
+      const now = new Date();
+      const state = { ...(commute.lastState ?? emptyState(commute.stage, now)), stage: commute.stage, updated: sec(now) };
+      void this.push(user.apnsEnvironment, token, endPayload(state, sec(now)), 10).catch(() => {});
+    }
   }
 
   /** The phone crossed a geofence. Moves the commute on and pushes straight away if that changes it. */
@@ -331,7 +376,10 @@ export class Commutes {
       }
       // Without an update token there's nobody to push to yet. Give up after 15 minutes.
       if (!commute.activityToken) {
-        if (now.getTime() - commute.started > 15 * 60_000) this.deps.store.updateCommute(commute.id, { ended: now.getTime() });
+        if (now.getTime() - commute.started > 15 * 60_000) {
+          this.deps.log("no update token 15 minutes after the start: giving up on this commute");
+          this.deps.store.updateCommute(commute.id, { ended: now.getTime() });
+        }
         continue;
       }
       if (now.getTime() - commute.lastPush < REFRESH_SECONDS * 1000 - 5_000) continue;
@@ -356,9 +404,9 @@ export class Commutes {
     const fresh = newProblems(commute.lastState, state);
     let alert: Alert | null =
       fresh.length > 0 ? { title: "Commute problem", body: [...fresh, state.advice].filter(Boolean).join("\n") } : null;
-    // No new problem, but the trains on offer changed or it's now time to go.
-    if (!alert && commute.lastState && state.stage === "beforeLeaving" && state.plan && planKey(commute.lastState) !== planKey(state)) {
-      alert = { title: state.leaveNow ? "Leave now" : "Your plan changed", body: state.plan };
+    // No new problem, but it has just become time to go. Nothing else about the plan is worth a sound.
+    if (!alert && commute.lastState && !commute.lastState.leaveNow && state.leaveNow && state.stage === "beforeLeaving" && state.plan) {
+      alert = { title: "Leave now", body: state.plan };
     }
     const result = await this.push(
       config.apnsEnvironment,

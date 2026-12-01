@@ -43,7 +43,7 @@ targets:
         NSSupportsLiveActivitiesFrequentUpdates: false
         # Geofences only (CLMonitor): no location background mode and no continuous GPS.
         NSLocationWhenInUseUsageDescription: Your location is used to set home or work from where you are now.
-        NSLocationAlwaysAndWhenInUseUsageDescription: Lets the app notice when you leave home, reach a station or arrive, so your commute's Live Activity moves on and ends by itself. Your location stays on your phone.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Lets the app notice when you leave home, reach a station or arrive, so your commute's Live Activity moves on and ends by itself. Your location stays on your phone; only which place you've reached (such as work) is shared with our server.
         # The server in server/ (origin only, no path). See server/README.md.
         BackendURL: https://commute-api.leatham.net
         PrivacyPolicyURL: https://example.com/commute/privacy

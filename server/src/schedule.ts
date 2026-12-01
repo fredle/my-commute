@@ -69,15 +69,18 @@ const moves: Record<Direction, Partial<Record<string, Move>>> = {
     "exit:home": { from: ["beforeLeaving"], to: "driving" },
     "enter:homeStation": { from: ["beforeLeaving", "driving"], to: "atStation" },
     "exit:homeStation": { from: ["atStation"], to: "onTrain" },
-    "enter:workStation": { from: ["driving", "atStation", "onTrain"], to: "arrived" },
-    "enter:work": { from: ["driving", "atStation", "onTrain"], to: "arrived" },
+    // "Enter" events can't be false initial readings, so they may also end a commute that
+    // never left beforeLeaving (already at the station, or a missed event on the way).
+    "enter:workStation": { from: ["beforeLeaving", "driving", "atStation", "onTrain"], to: "arrived" },
+    "enter:work": { from: ["beforeLeaving", "driving", "atStation", "onTrain"], to: "arrived" },
   },
   toHome: {
     "enter:workStation": { from: ["beforeLeaving"], to: "atStation" },
     "exit:workStation": { from: ["atStation"], to: "onTrain" },
-    "enter:homeStation": { from: ["atStation", "onTrain"], to: "driving" },
+    "enter:homeStation": { from: ["beforeLeaving", "atStation", "onTrain"], to: "driving" },
     "exit:homeStation": { from: ["onTrain"], to: "driving" },
-    "enter:home": { from: ["onTrain", "driving"], to: "arrived" },
+    // Not from beforeLeaving: working from home, "at home" is the first reading at the start.
+    "enter:home": { from: ["atStation", "onTrain", "driving"], to: "arrived" },
   },
 };
 

@@ -82,3 +82,12 @@ test("evening stages move forward with geofences", () => {
   assert.equal(s, "driving");
   assert.equal(nextStage("toHome", s, { region: "home", kind: "enter" }), "arrived");
 });
+
+test("a commute that never left beforeLeaving can still finish from an arrival", () => {
+  // Already at the station when it started (an office within the station's radius), or a missed event.
+  assert.equal(nextStage("toWork", "beforeLeaving", { region: "workStation", kind: "enter" }), "arrived");
+  assert.equal(nextStage("toWork", "beforeLeaving", { region: "work", kind: "enter" }), "arrived");
+  assert.equal(nextStage("toHome", "beforeLeaving", { region: "homeStation", kind: "enter" }), "driving");
+  // Exits are still ignored there: they are what iOS reports first when monitoring starts.
+  assert.equal(nextStage("toHome", "beforeLeaving", { region: "workStation", kind: "exit" }), "beforeLeaving");
+});

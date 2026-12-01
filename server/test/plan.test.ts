@@ -4,7 +4,7 @@ import { Advisor, tidy } from "../src/advisor.ts";
 import type { Apns } from "../src/apns.ts";
 import { Commutes } from "../src/commutes.ts";
 import { Store } from "../src/db.ts";
-import { makeState, planKey, type StateInput } from "../src/logic.ts";
+import { makeState, newProblems, problemKey, type StateInput } from "../src/logic.ts";
 import type { Service, TrainSnapshot, UserConfig } from "../src/types.ts";
 
 const now = new Date("2026-11-12T17:30:00Z"); // 17:30 in London (GMT)
@@ -86,12 +86,22 @@ test("a late first train that costs you the connection is a problem in itself", 
   );
 });
 
-test("the plan alert key tracks trains and leave-now, not wording", () => {
-  const a = makeState(input({}));
-  const b = makeState(input({ walkMinutes: 11 }));
-  assert.equal(planKey(a), planKey(b), "a minute more walking changes the sentence, not the options");
-  assert.notEqual(planKey(a), planKey(makeState(input({ train: board(service(14), service(24)) }))));
-  assert.equal(planKey(null), "");
+test("a problem's numbers moving a little is not news, a new problem or a new band is", () => {
+  const state = (problems: string[]) => ({ ...makeState(input({})), problems });
+  const before = state(["🚆 17:43 6 min late: signal failure", "🚗 Drive 23 min (+8)"]);
+  assert.deepEqual(newProblems(before, state(["🚆 17:43 7 min late: signal failure", "🚗 Drive 24 min (+9)"])), []);
+  assert.deepEqual(newProblems(before, state(["🚆 17:43 11 min late: signal failure", "🚗 Drive 23 min (+8)"])), ["🚆 17:43 11 min late: signal failure"]);
+  assert.deepEqual(newProblems(before, state(["🚆 17:54 cancelled"])), ["🚆 17:54 cancelled"]);
+  assert.equal(problemKey("🚆 Next train 18:10"), problemKey("🚆 Next train 18:20"));
+});
+
+test("at the station, the arrival time is for the train about to leave, not the one after", () => {
+  // The 17:43 leaves in 13 min and the 17:54 in 24; we are at the station at 17:42 and board the 17:43.
+  const at42 = new Date(now.getTime() + 12 * 60_000);
+  const first = board(service(13, { arrival: at(33) }), service(24, { arrival: at(44) }));
+  const change = { name: "Reading", minutes: 5, train: board(service(40)), boardedArrival: null };
+  const s = makeState(input({ stage: "atStation", now: at42, train: first, change }));
+  assert.equal(s.changeAt, at(33), "the departing train's arrival, although it has dropped off the list of catchable ones");
 });
 
 // ---------------------------------------------------- the return commute and presence

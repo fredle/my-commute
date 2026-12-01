@@ -57,6 +57,7 @@ const nationalRail = optional(
 const tfl = { appKey: env.TFL_APP_KEY ?? null };
 
 const health = new Health();
+if (!apns) health.note("apns", "Live Activity pushes are switched off: the APNs key or settings are missing");
 const advisor = optional(
   ["ANTHROPIC_API_KEY"],
   () => new Advisor(env.ANTHROPIC_API_KEY!, env.ADVICE_MODEL ?? "claude-haiku-5-5", log),
@@ -103,8 +104,10 @@ async function tick(): Promise<void> {
     await commutes.startDue(now);
     await commutes.refreshAll(now);
     store.prune(now.getTime());
+    health.feed("scheduler", true);
   } catch (error) {
     log("tick failed", { error: String(error) });
+    health.feed("scheduler", false, String(error));
   } finally {
     busy = false;
   }
