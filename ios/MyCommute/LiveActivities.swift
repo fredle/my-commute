@@ -69,11 +69,30 @@ final class LiveActivities: ObservableObject {
             for old in Activity<CommuteAttributes>.activities {
                 await old.end(nil, dismissalPolicy: .immediate)
             }
-            let activity = try Activity.request(
-                attributes: started.activityAttributes,
-                content: .init(state: started.state, staleDate: Date().addingTimeInterval(10 * 60)),
-                pushType: .token
-            )
+            let attributes = started.activityAttributes
+            let stale = Date().addingTimeInterval(10 * 60)
+            // Normally the first attempt works. If it doesn't, try simpler ones so the message
+            // says which part ActivityKit objects to: the push, or the content.
+            var failures: [String] = []
+            func attempt(_ label: String, state: CommuteAttributes.ContentState, push: PushType?) -> Activity<CommuteAttributes>? {
+                do {
+                    return try Activity.request(attributes: attributes, content: .init(state: state, staleDate: stale), pushType: push)
+                } catch {
+                    failures.append("\(label): \(String(reflecting: error))")
+                    return nil
+                }
+            }
+            let bare = CommuteAttributes.ContentState(problems: [], departures: [], driveMinutes: nil, travel: nil,
+                                                      plan: nil, leaveNow: nil, advice: nil, stage: started.state.stage,
+                                                      changeAt: nil, updated: started.state.updated)
+            let size = (try? JSONEncoder().encode(started.state).count) ?? -1
+            guard let activity = attempt("full+push", state: started.state, push: .token)
+                    ?? attempt("full,no push", state: started.state, push: nil)
+                    ?? attempt("bare,no push", state: bare, push: nil) else {
+                message = "Couldn't start (state \(size) bytes, enabled \(ActivityAuthorizationInfo().areActivitiesEnabled)): " + failures.joined(separator: " | ")
+                return
+            }
+            if !failures.isEmpty { message = "Started, but only after: " + failures.joined(separator: " | ") }
             track(activity)
         } catch {
             // The full error (domain, code, cause) so a failure on a real phone can be diagnosed.
