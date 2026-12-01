@@ -116,6 +116,29 @@ function inspect(train: TrainSnapshot, earliest: number, timeZone: string, label
   return { problems, departures };
 }
 
+const SLOWER_MINUTES = 2;
+
+/** The later departure that reaches the end soonest, if it beats `d` by SLOWER_MINUTES or more. */
+function fasterThan(departures: Departure[], i: number): Departure | null {
+  const d = departures[i];
+  if (d.arrive === null) return null;
+  let best: Departure | null = null;
+  for (const o of departures.slice(i + 1)) {
+    if (o.arrive === null || o.arrive > d.arrive - SLOWER_MINUTES * 60) continue;
+    if (!best || o.arrive < (best.arrive as number)) best = o;
+  }
+  return best;
+}
+
+/** Flags trains that a later one overtakes (no-change journeys only). */
+function markSlower(departures: Departure[]): Departure[] {
+  return departures.map((d, i) => (fasterThan(departures, i) ? { ...d, slower: true } : d));
+}
+
+function fasterTrain(departures: Departure[]): Departure | null {
+  return departures.length ? fasterThan(departures, 0) : null;
+}
+
 export function makeState(input: StateInput): ContentState {
   const { train, drive, now, timeZone } = input;
   const change = input.change ?? null;
@@ -140,6 +163,7 @@ export function makeState(input: StateInput): ContentState {
     const r = inspect(train, nowSec + minutesToPlatform(input) * 60, timeZone);
     problems.push(...r.problems);
     departures = r.departures;
+    if (!change) departures = markSlower(departures);
 
     const second = change?.train;
     if (change && second) {
@@ -189,8 +213,14 @@ export function makeState(input: StateInput): ContentState {
     }
   }
 
-  const { plan, leaveNow } =
-    input.stage === "beforeLeaving" ? makePlan(input, departures) : { plan: null, leaveNow: false };
+  const made = input.stage === "beforeLeaving" ? makePlan(input, departures) : { plan: null, leaveNow: false };
+  const { leaveNow } = made;
+  let plan = made.plan;
+  const fast = plan ? fasterTrain(departures) : null;
+  if (plan && fast && departures[0]?.slower) {
+    const c = (t: number) => clock(t, timeZone);
+    plan += ` The ${c(departures[0].time)} stops more: the ${c(fast.time)} gets there first (${c(fast.arrive as number)}).`;
+  }
 
   const showDrive = drive !== null && needs(input.direction, input.stage, change !== null).drive;
   // Traffic only matters in a car.

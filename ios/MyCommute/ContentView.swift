@@ -168,6 +168,11 @@ struct CommuteSummary: View {
                     Text(d.date, style: .time).monospacedDigit()
                     if let late = d.late, late > 0 { Text("+\(late)").foregroundStyle(.orange) }
                     Text(d.destination).foregroundStyle(.secondary).lineLimit(1)
+                    if let m = d.journeyMinutes { Text("\(m) min").font(.caption).foregroundStyle(.secondary) }
+                    if d.slower == true {
+                        Text("slower").font(.caption).foregroundStyle(.orange)
+                            .accessibilityLabel("Slower, stops more")
+                    }
                     Spacer()
                     if let p = d.platform {
                         Text("Plat \(p)").foregroundStyle(.secondary)

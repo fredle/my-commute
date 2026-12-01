@@ -25,6 +25,8 @@ npm start
    home → at the station → on the train → arrived) and pushes. Arriving ends the
    activity. So does a 3 h (morning) or 4 h (evening) limit, or the user swiping it away.
 
+A departure gets `slower: true` (no-change journeys only) when a later listed train reaches the end at least 2 min sooner; the plan then names the faster one. It is not a problem, so it never alerts.
+
 The server is the only thing that writes Live Activity content, so the phone and the
 server never disagree.
 

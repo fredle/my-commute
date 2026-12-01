@@ -116,7 +116,22 @@ struct CommuteDetails: View {
         }
     }
 
+    /// "Leaves in 12:03", counting down by itself, for the next train.
+    @ViewBuilder private var countdown: some View {
+        if let first = state.departures.first, first.date > Date() {
+            (Text("Leaves in ") + Text(first.date, style: .timer))
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+
     @ViewBuilder private var trains: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            trainRows
+            countdown
+        }
+    }
+
+    @ViewBuilder private var trainRows: some View {
         if state.departures.contains(where: { $0.onward != nil }) {
             // With a change, each row is a train and the one you'd change onto: 07:32 P3 → 08:12 P4.
             VStack(alignment: .leading, spacing: 2) {
@@ -140,6 +155,13 @@ struct CommuteDetails: View {
                     HStack(spacing: 2) {
                         Text(d.date, style: .time)
                         PlatformLabel(platform: d.platform, expected: d.expectedPlatform)
+                        if let m = d.journeyMinutes {
+                            Text("\(m) min").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        if d.slower == true {
+                            Text("slower").font(.caption2).foregroundStyle(.orange)
+                                .accessibilityLabel("Slower, stops more")
+                        }
                     }
                 }
             }

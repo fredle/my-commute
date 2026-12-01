@@ -88,6 +88,8 @@ export interface Departure {
   /** When `platform` isn't announced yet: the one this train has usually used. */
   expectedPlatform: string | null;
   destination: string;
+  /** A later departure reaches the end sooner; only for journeys with no change. */
+  slower?: boolean;
 }
 
 /** Mirrors CommuteAttributes.ContentState. Times are Unix seconds. */

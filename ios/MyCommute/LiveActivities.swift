@@ -76,7 +76,10 @@ final class LiveActivities: ObservableObject {
             )
             track(activity)
         } catch {
-            message = "Couldn't start: \(error.localizedDescription)"
+            // The full error (domain, code, cause) so a failure on a real phone can be diagnosed.
+            let info = ActivityAuthorizationInfo()
+            let detail = String(reflecting: error)
+            message = "Couldn't start: \(error.localizedDescription) [\(detail)] (activities enabled: \(info.areActivitiesEnabled), running: \(Activity<CommuteAttributes>.activities.count))"
         }
     }
 

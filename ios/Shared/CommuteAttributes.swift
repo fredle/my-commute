@@ -100,8 +100,16 @@ struct CommuteAttributes: ActivityAttributes {
         /// Until `platform` is announced: the one this train has usually used on recent days.
         var expectedPlatform: String?
         var destination: String
+        /// A later train reaches the end sooner (this one stops more). Only for journeys with no change.
+        var slower: Bool?
 
         var date: Date { Date(timeIntervalSince1970: time) }
+
+        /// Minutes on the train to the end of the journey (or to the change station), when known.
+        var journeyMinutes: Int? {
+            guard let arrive, arrive > time else { return nil }
+            return Int(((arrive - time) / 60).rounded())
+        }
     }
 
     struct ContentState: Codable, Hashable, Sendable {
