@@ -3,7 +3,7 @@
 import type { KeyObject } from "node:crypto";
 import { fetchJson } from "./fetchJson.ts";
 import { cachedToken, es256 } from "./jwt.ts";
-import type { Coordinate, DriveEstimate } from "./types.ts";
+import type { Coordinate, DriveEstimate, Travel } from "./types.ts";
 
 export interface MapsConfig {
   teamId: string;
@@ -14,6 +14,8 @@ export interface MapsConfig {
 interface EtaResponse {
   etas?: { expectedTravelTimeSeconds: number; staticTravelTimeSeconds: number }[];
 }
+
+const CYCLE_SPEEDUP = 3;
 
 export class DriveTimes {
   private readonly authToken: () => string;
@@ -40,17 +42,22 @@ export class DriveTimes {
     return body.accessToken;
   }
 
-  async estimate(from: Coordinate, to: Coordinate): Promise<DriveEstimate> {
+  async estimate(from: Coordinate, to: Coordinate, travel: Travel = "drive"): Promise<DriveEstimate> {
+    if (travel === "cycle") {
+      // Apple's ETA has no cycling: a bike covers a walking route about three times as fast.
+      const walk = await this.estimate(from, to, "walk");
+      const minutes = Math.max(1, Math.round(walk.minutes / CYCLE_SPEEDUP));
+      return { minutes, usualMinutes: minutes };
+    }
     // Rounded so that neighbours share a cached answer, and the URL is stable for three minutes.
     const p = (c: Coordinate) => `${c.lat.toFixed(3)},${c.lon.toFixed(3)}`;
-    const url = `https://maps-api.apple.com/v1/etas?origin=${p(from)}&destinations=${p(to)}&transportType=Automobile`;
+    const url = `https://maps-api.apple.com/v1/etas?origin=${p(from)}&destinations=${p(to)}&transportType=${travel === "walk" ? "Walking" : "Automobile"}`;
     const token = await this.accessToken();
     const res = await fetchJson<EtaResponse>(url, { headers: { Authorization: `Bearer ${token}` }, ttlSeconds: 180 });
     const eta = res.etas?.[0];
     if (!eta) throw new Error("Maps returned no ETA");
-    return {
-      minutes: Math.round(eta.expectedTravelTimeSeconds / 60),
-      usualMinutes: Math.round(eta.staticTravelTimeSeconds / 60),
-    };
+    const minutes = Math.round(eta.expectedTravelTimeSeconds / 60);
+    // No traffic to compare against on foot.
+    return { minutes, usualMinutes: travel === "walk" ? minutes : Math.round(eta.staticTravelTimeSeconds / 60) };
   }
 }

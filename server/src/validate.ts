@@ -1,7 +1,7 @@
 // Checks what the app sends. Anything unexpected is refused with a reason rather
 // than stored half-right.
 import { parseClock, type Region, type RegionEvent } from "./schedule.ts";
-import type { BankHolidayRegion, Coordinate, Direction, ScheduleEntry, Station, UserConfig } from "./types.ts";
+import type { BankHolidayRegion, Coordinate, Direction, ScheduleEntry, Station, Travel, UserConfig } from "./types.ts";
 
 export class Invalid extends Error {}
 
@@ -52,7 +52,12 @@ function scheduleEntry(v: unknown, i: number): ScheduleEntry {
   return { day: num(o.day, `schedule[${i}].day`, 1, 7), direction: direction(o.direction), start };
 }
 
+const travels: Travel[] = ["drive", "walk", "cycle"];
 const regions: BankHolidayRegion[] = ["england-and-wales", "scotland", "northern-ireland"];
+
+function invalidTravel(): never {
+  throw new Invalid(`travel must be one of ${travels.join(", ")}`);
+}
 
 export function userConfig(body: unknown): UserConfig {
   const o = obj(body, "body");
@@ -89,6 +94,7 @@ export function userConfig(body: unknown): UserConfig {
     changeMinutes: o.changeMinutes == null ? 5 : num(o.changeMinutes, "changeMinutes", 0, 30),
     schedule: o.schedule.map(scheduleEntry),
     slowDriveMinutes: num(o.slowDriveMinutes, "slowDriveMinutes", 1, 120),
+    travel: o.travel == null ? "drive" : (travels.find((t) => t === o.travel) ?? invalidTravel()),
     walkMinutes: num(o.walkMinutes, "walkMinutes", 0, 60),
     skipBankHolidays: o.skipBankHolidays === true,
     bankHolidayRegion,

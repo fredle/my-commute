@@ -1,11 +1,11 @@
 // Turns train and drive readings into what the Live Activity shows. It leads with
 // whatever is wrong and stays quiet when nothing is.
-import type { ContentState, Departure, Direction, DriveEstimate, Stage, TrainSnapshot } from "./types.ts";
+import type { ContentState, Departure, Direction, DriveEstimate, Stage, Travel, TrainSnapshot } from "./types.ts";
 
 /** A next train further off than this is a problem in itself. */
 export const TRAIN_GAP_MINUTES = 20;
-/** Time to park and get to the platform after the drive. */
-export const PARK_MINUTES = 5;
+/** Time to park (or lock the bike) and get to the platform. Walking has none. */
+export const PARK_MINUTES: Record<Travel, number> = { drive: 5, cycle: 3, walk: 0 };
 /** Trains leaving sooner than this can't be caught even from the platform. */
 export const PLATFORM_MINUTES = 2;
 /** A train at least this late is called out. */
@@ -33,6 +33,8 @@ export interface StateInput {
   change?: ChangeInput | null;
   drive: DriveEstimate | null;
   slowDriveMinutes: number;
+  /** How you get to the station near home; defaults to driving. */
+  travel?: Travel;
   /** Walk between work and its station, for the evening. */
   walkMinutes: number;
   now: Date;
@@ -52,10 +54,12 @@ export function needs(direction: Direction, stage: Stage, hasChange = false): { 
 }
 
 /** Minutes from now until you could be on the platform. */
-export function minutesToPlatform(input: Pick<StateInput, "direction" | "stage" | "drive" | "walkMinutes">): number {
+export function minutesToPlatform(
+  input: Pick<StateInput, "direction" | "stage" | "drive" | "walkMinutes" | "travel">,
+): number {
   if (input.stage !== "beforeLeaving") return PLATFORM_MINUTES;
   if (input.direction === "toWork") {
-    return input.drive ? input.drive.minutes + PARK_MINUTES : PLATFORM_MINUTES;
+    return input.drive ? input.drive.minutes + PARK_MINUTES[input.travel ?? "drive"] : PLATFORM_MINUTES;
   }
   return input.walkMinutes + PLATFORM_MINUTES;
 }
@@ -110,6 +114,7 @@ function inspect(train: TrainSnapshot, earliest: number, timeZone: string, label
 export function makeState(input: StateInput): ContentState {
   const { train, drive, now, timeZone } = input;
   const change = input.change ?? null;
+  const travel = input.travel ?? "drive";
   const problems: string[] = [];
   let departures: Departure[] = [];
   let changeAt: number | null = null;
@@ -160,7 +165,8 @@ export function makeState(input: StateInput): ContentState {
   }
 
   const showDrive = drive !== null && needs(input.direction, input.stage, change !== null).drive;
-  if (showDrive && drive.minutes - drive.usualMinutes >= input.slowDriveMinutes) {
+  // Traffic only matters in a car.
+  if (showDrive && travel === "drive" && drive.minutes - drive.usualMinutes >= input.slowDriveMinutes) {
     problems.push(`🚗 Drive ${drive.minutes} min (+${drive.minutes - drive.usualMinutes})`);
   }
 
@@ -168,6 +174,7 @@ export function makeState(input: StateInput): ContentState {
     problems,
     departures,
     driveMinutes: showDrive ? drive.minutes : null,
+    travel,
     stage: input.stage,
     changeAt,
     updated: nowSec,

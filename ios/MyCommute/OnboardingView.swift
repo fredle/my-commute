@@ -33,10 +33,13 @@ struct OnboardingView: View {
                 }
 
                 Section {
+                    Picker("You get to the station by", selection: $draft.travelMode) {
+                        ForEach(TravelMode.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                    }
                     NavigationLink {
                         StationPicker(title: "Station near home", near: draft.home, station: $draft.homeStation)
                     } label: {
-                        LabeledContent("You drive to", value: draft.homeStation?.name ?? "Choose")
+                        LabeledContent("You \(draft.travelMode.title.lowercased()) to", value: draft.homeStation?.name ?? "Choose")
                     }
                     NavigationLink {
                         StationPicker(title: "Station near work", near: draft.work, station: $draft.workStation)

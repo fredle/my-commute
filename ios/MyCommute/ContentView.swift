@@ -156,7 +156,7 @@ struct CommuteSummary: View {
                 .foregroundStyle(state.hasProblems ? Color.orange : Color.green)
             ForEach(state.problems, id: \.self) { Text($0) }
             if let drive = state.driveMinutes {
-                Label("\(drive) min drive", systemImage: "car.fill")
+                Label("\(drive) min \(state.travelMode.noun)", systemImage: state.travelMode.symbol)
             }
             ForEach(state.departures, id: \.self) { d in
                 HStack {

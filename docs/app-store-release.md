@@ -70,9 +70,11 @@ Build and TestFlight mechanics are in [ios-build-and-testflight.md](ios-build-an
   Tube or DLR, or change more than once, aren't supported yet. Connections are matched
   from the first train's expected arrival plus the user's "time to change"; the board
   only lists trains for two hours ahead.
-- The first leg is assumed to be a drive. Walking or cycling to the station isn't
-  modelled; the drive line just goes unused.
-- Drive time is from home (morning) or from the station (evening). Once you've left
+- Getting to the station can be a drive, a cycle or a walk (setting `travel`). Walking
+  uses Apple's walking ETA; cycling is that time divided by three, because Apple's ETA
+  has no cycling. Parking allowance before the platform: 5 min driving, 3 cycling, none
+  walking. Traffic alerts are for driving only.
+- The leg's time is from home (morning) or from the station (evening). Once you've left
   home it isn't updated, because live position isn't sent to the server.
 - iOS can delay or drop priority-5 Live Activity updates when the battery is low.
   Alerts go at priority 10.

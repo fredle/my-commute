@@ -23,6 +23,49 @@ enum CommuteDirection: String, Codable, Hashable, CaseIterable, Sendable {
     }
 }
 
+/// How you get between home and the station near it.
+enum TravelMode: String, Codable, Hashable, CaseIterable, Identifiable, Sendable {
+    case drive
+    case cycle
+    case walk
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .drive: return "Drive"
+        case .cycle: return "Cycle"
+        case .walk: return "Walk"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .drive: return "car.fill"
+        case .cycle: return "bicycle"
+        case .walk: return "figure.walk"
+        }
+    }
+
+    /// "Driving", for the headline while you're on your way to the station.
+    var progressive: String {
+        switch self {
+        case .drive: return "Driving"
+        case .cycle: return "Cycling"
+        case .walk: return "Walking"
+        }
+    }
+
+    /// "drive" in "12 min drive".
+    var noun: String {
+        switch self {
+        case .drive: return "drive"
+        case .cycle: return "ride"
+        case .walk: return "walk"
+        }
+    }
+}
+
 /// Where you are on the journey, worked out by the server from geofences the phone crosses.
 enum CommuteStage: String, Codable, Hashable, Sendable {
     case beforeLeaving
@@ -66,7 +109,11 @@ struct CommuteAttributes: ActivityAttributes {
         var problems: [String]
         /// The next trains you can still catch (at most three).
         var departures: [Departure]
+        /// Minutes for the leg between home and the station, however you make it.
         var driveMinutes: Int?
+        /// Nil from an older server, which only knew driving.
+        var travel: TravelMode?
+        var travelMode: TravelMode { travel ?? .drive }
         var stage: CommuteStage
         /// Unix seconds you reach the change station, if the journey has one.
         var changeAt: Double?
@@ -78,7 +125,7 @@ struct CommuteAttributes: ActivityAttributes {
 
         var headline: String {
             switch stage {
-            case .driving: return "Driving"
+            case .driving: return travelMode.progressive
             case .atStation: return hasProblems ? "Problem" : "At the station"
             case .onTrain: return "On the train"
             case .arrived: return "Arrived"

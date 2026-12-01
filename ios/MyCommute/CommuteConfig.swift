@@ -62,6 +62,8 @@ struct CommuteConfig: Codable, Equatable {
     var homeStation: Station?
     var workStation: Station?
     /// Where the journey changes trains, if it does (National Rail stations only).
+    /// How you get to the station near home. Optional so older saved configs still decode.
+    var travel: TravelMode?
     var changeStation: Station?
     /// Optional so a config saved before this existed still decodes; read `changeTime`.
     var changeMinutes: Int?
@@ -72,6 +74,11 @@ struct CommuteConfig: Codable, Equatable {
     var bankHolidayRegion = BankHolidayRegion.englandAndWales
     /// No scheduled commutes up to and including this day.
     var pausedUntil: Date?
+
+    var travelMode: TravelMode {
+        get { travel ?? .drive }
+        set { travel = newValue }
+    }
 
     var changeTime: Int {
         get { changeMinutes ?? 5 }
@@ -117,6 +124,7 @@ struct ServerConfig: Encodable {
     var workStation: Station?
     var changeStation: Station?
     var changeMinutes: Int
+    var travel: String
     var schedule: [Entry]
     var slowDriveMinutes: Int
     var walkMinutes: Int
@@ -135,6 +143,7 @@ struct ServerConfig: Encodable {
         homeStation = config.homeStation
         workStation = config.workStation
         changeMinutes = config.changeTime
+        travel = config.travelMode.rawValue
         if config.canChange, let via = config.changeStation, via.id != config.homeStation?.id, via.id != config.workStation?.id {
             changeStation = via
         }

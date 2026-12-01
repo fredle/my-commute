@@ -35,10 +35,13 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("You get to the station by", selection: $store.config.travelMode) {
+                        ForEach(TravelMode.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                    }
                     NavigationLink {
                         StationPicker(title: "Station near home", near: store.config.home, station: $store.config.homeStation)
                     } label: {
-                        LabeledContent("You drive to", value: store.config.homeStation?.name ?? "Not set")
+                        LabeledContent("You \(store.config.travelMode.title.lowercased()) to", value: store.config.homeStation?.name ?? "Not set")
                     }
                     NavigationLink {
                         StationPicker(title: "Station near work", near: store.config.work, station: $store.config.workStation)
@@ -81,7 +84,9 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Stepper("Slow drive: \(store.config.slowDriveMinutes) min over", value: $store.config.slowDriveMinutes, in: 3...60)
+                    if store.config.travelMode == .drive {
+                        Stepper("Slow drive: \(store.config.slowDriveMinutes) min over", value: $store.config.slowDriveMinutes, in: 3...60)
+                    }
                     Stepper("Walk from work to station: \(store.config.walkMinutes) min", value: $store.config.walkMinutes, in: 0...45)
                 } header: {
                     Text("Alerts")

@@ -106,9 +106,10 @@ export class Commutes {
   private async driveTime(config: UserConfig, direction: Direction): Promise<DriveEstimate | null> {
     if (!this.deps.drive || !config.home || !config.homeStation) return null;
     const station = { lat: config.homeStation.lat, lon: config.homeStation.lon };
+    const travel = config.travel ?? "drive";
     return direction === "toWork"
-      ? this.deps.drive.estimate(config.home, station)
-      : this.deps.drive.estimate(station, config.home);
+      ? this.deps.drive.estimate(config.home, station, travel)
+      : this.deps.drive.estimate(station, config.home, travel);
   }
 
   /** What the Live Activity should show now. Feeds that fail are left out rather than failing it all. */
@@ -148,6 +149,7 @@ export class Commutes {
         : null,
       drive,
       slowDriveMinutes: config.slowDriveMinutes,
+      travel: config.travel ?? "drive",
       walkMinutes: config.walkMinutes,
       now,
       timeZone: config.timeZone,
@@ -311,7 +313,7 @@ function sec(d: Date): number {
 }
 
 function emptyState(stage: Stage, now: Date): ContentState {
-  return { problems: [], departures: [], driveMinutes: null, stage, changeAt: null, updated: sec(now) };
+  return { problems: [], departures: [], driveMinutes: null, travel: "drive", stage, changeAt: null, updated: sec(now) };
 }
 
 function startAlert(a: ActivityAttributes, state: ContentState): Alert {

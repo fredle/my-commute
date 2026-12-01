@@ -3,6 +3,8 @@
 
 export type Direction = "toWork" | "toHome";
 export type Network = "nr" | "tfl";
+/** How you get between home and your station. */
+export type Travel = "drive" | "walk" | "cycle";
 
 /** National Rail stations are keyed by CRS code ("HAY"), TfL ones by NaPTAN id ("940GZZLUOXC"). */
 export interface Station {
@@ -44,6 +46,8 @@ export interface UserConfig {
   schedule: ScheduleEntry[];
   /** A drive this many minutes slower than it is with no traffic counts as a problem. */
   slowDriveMinutes: number;
+  /** How you get to the station near home and back; read as `?? "drive"`. */
+  travel?: Travel;
   /** Walk from work to its station, so evening trains you can't reach aren't shown. */
   walkMinutes: number;
   skipBankHolidays: boolean;
@@ -85,7 +89,9 @@ export interface Departure {
 export interface ContentState {
   problems: string[];
   departures: Departure[];
+  /** Minutes for the leg between home and the station, by whichever way `travel` says. */
   driveMinutes: number | null;
+  travel: Travel;
   stage: Stage;
   /** Unix seconds you reach the change station (on the train you're on, or the first you could catch). */
   changeAt: number | null;

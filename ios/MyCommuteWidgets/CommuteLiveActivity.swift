@@ -46,7 +46,7 @@ private struct StatusIcon: View {
         let symbol: String = {
             if state.hasProblems { return "exclamationmark.triangle.fill" }
             switch state.stage {
-            case .driving: return "car.fill"
+            case .driving: return state.travelMode.symbol
             default: return "tram.fill"
             }
         }()
@@ -108,7 +108,7 @@ struct CommuteDetails: View {
 
     @ViewBuilder private var drive: some View {
         if let minutes = state.driveMinutes {
-            Label("\(minutes) min", systemImage: "car.fill")
+            Label("\(minutes) min", systemImage: state.travelMode.symbol)
         }
     }
 
