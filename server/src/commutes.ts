@@ -2,10 +2,11 @@
 // from here (the phone reports where it is; it never edits the activity itself),
 // so there is a single source of truth.
 import { randomUUID } from "node:crypto";
-import { endPayload, startPayload, updatePayload, type Apns, type Alert } from "./apns.ts";
+import { endPayload, startPayload, updatePayload, type Apns, type Alert, type PushResult } from "./apns.ts";
 import { bankHolidays } from "./bankHolidays.ts";
 import type { CommuteRow, Store } from "./db.ts";
 import type { DriveTimes } from "./drive.ts";
+import type { Health } from "./health.ts";
 import { makeState, needs, newProblems, sameContent } from "./logic.ts";
 import { applyHistory } from "./platforms.ts";
 import * as nationalRail from "./rail/nationalRail.ts";
@@ -26,6 +27,8 @@ export interface Deps {
   drive: DriveTimes | null;
   nationalRail: NationalRailConfig | null;
   tfl: TflConfig;
+  /** Feeds the uptime check; optional so tests can leave it out. */
+  health?: Health;
   log: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -124,20 +127,34 @@ export class Commutes {
     const want = needs(direction, stage, plan?.via != null);
     const leg = (i: number) =>
       plan && want.trains
-        ? this.trains(plan.legs[i]!, now).catch((e: unknown) => {
-            this.deps.log("trains failed", { error: String(e) });
-            return null;
-          })
+        ? this.trains(plan.legs[i]!, now).then(
+            (snap) => {
+              this.deps.health?.feed("trains", true);
+              return snap;
+            },
+            (e: unknown) => {
+              this.deps.log("trains failed", { error: String(e) });
+              this.deps.health?.feed("trains", false, String(e));
+              return null;
+            },
+          )
         : null;
     // Once on the first train only the second leg matters.
     const [train, change, drive] = await Promise.all([
       plan?.via && stage === "onTrain" ? null : leg(0),
       plan?.via ? leg(1) : null,
       want.drive
-        ? this.driveTime(config, direction).catch((e: unknown) => {
-            this.deps.log("drive failed", { error: String(e) });
-            return null;
-          })
+        ? this.driveTime(config, direction).then(
+            (estimate) => {
+              if (estimate) this.deps.health?.feed("drive", true);
+              return estimate;
+            },
+            (e: unknown) => {
+              this.deps.log("drive failed", { error: String(e) });
+              this.deps.health?.feed("drive", false, String(e));
+              return null;
+            },
+          )
         : null,
     ]);
     return makeState({
@@ -220,7 +237,7 @@ export class Commutes {
     }
     const state = await this.compute(config, direction, "beforeLeaving", now);
     const alert = startAlert(attributes, state);
-    const result = await this.deps.apns.send(
+    const result = await this.push(
       config.apnsEnvironment,
       config.pushToStartToken,
       startPayload(attributes, state, alert, sec(now)),
@@ -233,6 +250,13 @@ export class Commutes {
       this.deps.store.updateCommute(id, { ended: now.getTime() });
       if (result.gone) this.deps.store.putUser(userId, { ...config, pushToStartToken: null });
     }
+  }
+
+  /** Sends a push and tells the health check how it went. A dead phone token says nothing about us. */
+  private async push(...args: Parameters<Apns["send"]>): Promise<PushResult> {
+    const result = await this.deps.apns!.send(...args);
+    if (!result.gone) this.deps.health?.push(result.ok, result.reason ?? (result.status ? `HTTP ${result.status}` : ""));
+    return result;
   }
 
   /** The app reports the update token of an activity it now shows. */
@@ -256,7 +280,7 @@ export class Commutes {
     const user = this.deps.store.getUser(commute.userId);
     if (!commute.activityToken || !this.deps.apns || !user) return;
     const state = { ...(commute.lastState ?? emptyState(commute.stage, now)), stage: commute.stage, updated: sec(now) };
-    await this.deps.apns.send(user.apnsEnvironment, commute.activityToken, endPayload(state, sec(now)), 10);
+    await this.push(user.apnsEnvironment, commute.activityToken, endPayload(state, sec(now)), 10);
   }
 
   /** Refreshes every running commute that is due a refresh, and ends the ones that ran out. */
@@ -289,7 +313,7 @@ export class Commutes {
 
     const fresh = newProblems(commute.lastState, state);
     const alert: Alert | null = fresh.length > 0 ? { title: "Commute problem", body: fresh.join("\n") } : null;
-    const result = await this.deps.apns.send(
+    const result = await this.push(
       config.apnsEnvironment,
       commute.activityToken,
       updatePayload(state, alert, sec(now)),

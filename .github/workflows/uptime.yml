@@ -1,0 +1,38 @@
+# Checks the live server every 15 minutes. GitHub emails the repository's owner when a
+# scheduled run fails, which is the alert: it fires when the server is down or when
+# /healthz/deep reports a problem (Apple rejecting our push credentials, a run of
+# failed pushes, or a train or drive feed that keeps failing). The reasons are in the
+# run's log.
+#
+# GitHub pauses scheduled workflows on a repository with no activity for 60 days;
+# re-enable it from the Actions tab if that happens.
+name: uptime
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Server is up and healthy
+        run: |
+          # Three tries a minute apart, so a restart or a network blip doesn't raise the alarm.
+          for attempt in 1 2 3; do
+            if body=$(curl -sS --max-time 20 -w '\n%{http_code}' https://commute-api.leatham.net/healthz/deep); then
+              code=${body##*$'\n'}
+              json=${body%$'\n'*}
+              echo "attempt $attempt: HTTP $code $json"
+              [ "$code" = "200" ] && exit 0
+            else
+              echo "attempt $attempt: no answer"
+            fi
+            [ "$attempt" -lt 3 ] && sleep 60
+          done
+          echo "::error title=My Commute server is unhealthy::see the log for the reasons"
+          exit 1

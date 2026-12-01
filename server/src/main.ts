@@ -1,9 +1,11 @@
 // Entry point: reads settings from the environment, serves the API and runs the
 // scheduler. See server/README.md for the variables.
 import { Apns } from "./apns.ts";
+import { AppAttest, type AttestMode } from "./attest.ts";
 import { Commutes } from "./commutes.ts";
 import { Store } from "./db.ts";
 import { DriveTimes } from "./drive.ts";
+import { Health } from "./health.ts";
 import { createApi } from "./http.ts";
 import { loadP8 } from "./jwt.ts";
 
@@ -53,8 +55,35 @@ const nationalRail = optional(
 );
 const tfl = { appKey: env.TFL_APP_KEY ?? null };
 
-const commutes = new Commutes({ store, apns, drive, nationalRail, tfl, log });
-const server = createApi({ store, commutes, tfl, log });
+const health = new Health();
+
+// App Attest. `log` (the default) checks and reports but never blocks, so it can be
+// watched working on a real phone first; `required` turns it into a gate; `off` is off.
+const attestMode = (["off", "log", "required"] as const).find((m) => m === (env.APP_ATTEST ?? "log")) ?? "log";
+const attestRoot = new URL("../data/apple-app-attest-root.pem", import.meta.url);
+const attest =
+  attestMode === "off"
+    ? undefined
+    : optional(
+        ["APPLE_TEAM_ID", "APP_BUNDLE_ID"],
+        () => {
+          if (!existsSync(attestRoot)) {
+            log("App Attest disabled: data/apple-app-attest-root.pem is missing");
+            return undefined;
+          }
+          return new AppAttest({
+            mode: attestMode as AttestMode,
+            appId: `${teamId}.${env.APP_BUNDLE_ID}`,
+            rootPem: readFileSync(attestRoot, "utf8"),
+            store,
+            log,
+          });
+        },
+        "App Attest",
+      ) ?? undefined;
+if (attest) log("App Attest on", { mode: attest.mode });
+const commutes = new Commutes({ store, apns, drive, nationalRail, tfl, health, log });
+const server = createApi({ store, commutes, tfl, health, attest, log });
 const port = Number(env.PORT ?? 8080);
 server.listen(port, () => log("listening", { port }));
 

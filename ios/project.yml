@@ -30,6 +30,8 @@ targets:
         # Live Activity push tokens. Debug builds from Xcode get sandbox tokens, and
         # the app tells the server which kind it has (ServerConfig.apnsEnvironment).
         aps-environment: production
+        # App Attest: lets the server tell a genuine copy of the app from a script.
+        com.apple.developer.devicecheck.appattest-environment: production
     info:
       path: MyCommute/Info.plist
       properties:

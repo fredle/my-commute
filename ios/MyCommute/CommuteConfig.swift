@@ -245,6 +245,7 @@ final class ConfigStore: ObservableObject {
         syncTask?.cancel()
         UserDefaults.standard.removeObject(forKey: Self.configKey)
         Backend.forgetIdentity()
+        await AppAttestClient.shared.forget()
         config = CommuteConfig()
     }
 }

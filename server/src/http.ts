@@ -3,8 +3,10 @@
 // there are no accounts, emails or passwords.
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { AttestFailure, type AppAttest } from "./attest.ts";
 import type { Commutes } from "./commutes.ts";
 import type { Store } from "./db.ts";
+import type { Health } from "./health.ts";
 import type { TflConfig } from "./rail/tfl.ts";
 import { nearestNationalRail, search } from "./stations.ts";
 import * as validate from "./validate.ts";
@@ -13,20 +15,25 @@ export interface ApiDeps {
   store: Store;
   commutes: Commutes;
   tfl: TflConfig;
+  health?: Health;
+  attest?: AppAttest;
   log: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
 class HttpFailure extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** Lets the app tell "attest again" from other refusals. */
+  readonly code: string | null;
+  constructor(status: number, message: string, code: string | null = null) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
 const MAX_BODY = 32 * 1024;
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readBody(req: IncomingMessage): Promise<Buffer> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
@@ -34,11 +41,25 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
     if (size > MAX_BODY) throw new HttpFailure(413, "Body too large");
     chunks.push(chunk as Buffer);
   }
+  return Buffer.concat(chunks);
+}
+
+function parseJson(body: Buffer): unknown {
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "null");
+    return JSON.parse(body.toString("utf8") || "null");
   } catch {
     throw new HttpFailure(400, "Body is not JSON");
   }
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  return parseJson(await readBody(req));
+}
+
+/** What App Attest refusing a request looks like to the app: 403, and "attest again" when that helps. */
+function attestRefusal(error: unknown): never {
+  if (error instanceof AttestFailure) throw new HttpFailure(403, error.message, error.retry ? "attest-needed" : "attest-refused");
+  throw error;
 }
 
 function userId(req: IncomingMessage): string {
@@ -71,10 +92,45 @@ export function createApi(deps: ApiDeps) {
     const path = url.pathname;
     const method = req.method ?? "GET";
 
+    // Alive, for Docker and deploys.
     if (path === "/healthz") return { ok: true };
+    // Working, for the uptime check: 503 with the reasons when something upstream or in
+    // our credentials is broken, so the check fails and the owner is told.
+    if (path === "/healthz/deep") {
+      const problems = deps.health?.problems() ?? [];
+      if (problems.length > 0) res.statusCode = 503;
+      return { ok: problems.length === 0, problems };
+    }
 
     const user = userId(req);
     limit(user);
+
+    // App Attest: get a challenge, then send Apple's attestation of a key made for it.
+    if (path === "/v1/attest/challenge" && method === "GET") {
+      if (!deps.attest || deps.attest.mode === "off") throw new HttpFailure(404, "App Attest is off");
+      return { challenge: deps.attest.challenge(user), mode: deps.attest.mode };
+    }
+    if (path === "/v1/attest" && method === "POST") {
+      if (!deps.attest || deps.attest.mode === "off") throw new HttpFailure(404, "App Attest is off");
+      const body = (await readJson(req)) as { keyId?: unknown; attestation?: unknown; challenge?: unknown } | null;
+      if (typeof body?.keyId !== "string" || typeof body.attestation !== "string" || typeof body.challenge !== "string") {
+        throw new HttpFailure(400, "keyId, attestation and challenge are needed");
+      }
+      try {
+        deps.attest.attest(user, body.keyId, body.attestation, body.challenge);
+      } catch (error) {
+        if (!(error instanceof AttestFailure)) throw error;
+        deps.log("attestation failed", { mode: deps.attest.mode, reason: error.message });
+        // Never blocks in log mode; the app carries on and the log shows what went wrong.
+        throw new HttpFailure(400, error.message, error.retry ? "attest-retry" : "attest-failed");
+      }
+      return { ok: true };
+    }
+    try {
+      deps.attest?.requireAttested(user);
+    } catch (error) {
+      attestRefusal(error);
+    }
 
     if (path === "/v1/stations" && method === "GET") {
       const near = /^(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)$/.exec(url.searchParams.get("near") ?? "");
@@ -86,7 +142,13 @@ export function createApi(deps: ApiDeps) {
     if (path === "/v1/me") {
       if (method === "GET") return store.getUser(user) ?? new HttpFailure(404, "Not set up");
       if (method === "PUT") {
-        const config = validate.userConfig(await readJson(req));
+        const body = await readBody(req);
+        try {
+          deps.attest?.checkRegistration(user, body, req.headers["x-app-assertion"]?.toString());
+        } catch (error) {
+          attestRefusal(error);
+        }
+        const config = validate.userConfig(parseJson(body));
         store.putUser(user, config);
         return { ok: true };
       }
@@ -149,7 +211,8 @@ export function createApi(deps: ApiDeps) {
         if (status === 500) deps.log("request failed", { path: req.url, error: String(error) });
         res.statusCode = status;
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ error: status === 500 ? "Server error" : (error as Error).message }));
+        const code = error instanceof HttpFailure ? error.code : null;
+        res.end(JSON.stringify({ error: status === 500 ? "Server error" : (error as Error).message, ...(code ? { code } : {}) }));
       });
   });
 }

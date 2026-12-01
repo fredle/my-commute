@@ -78,6 +78,13 @@ export class Store implements PlatformHistory {
         UNIQUE (user_id, direction, day_key)
       );
       CREATE INDEX IF NOT EXISTS commutes_running ON commutes (ended);
+      CREATE TABLE IF NOT EXISTS attest_keys (
+        user_id TEXT PRIMARY KEY,
+        key_id TEXT NOT NULL,
+        public_key BLOB NOT NULL,
+        counter INTEGER NOT NULL DEFAULT 0,
+        created INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS platforms_seen (
         station TEXT NOT NULL,
         time TEXT NOT NULL,
@@ -107,6 +114,28 @@ export class Store implements PlatformHistory {
 
   deleteUser(id: string): void {
     this.db.prepare("DELETE FROM users WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM attest_keys WHERE user_id = ?").run(id);
+  }
+
+  /** The App Attest key an install proved it holds. A new attestation replaces the old key. */
+  putAttestKey(userId: string, keyId: string, publicKey: Buffer, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO attest_keys (user_id, key_id, public_key, counter, created) VALUES (?, ?, ?, 0, ?)
+         ON CONFLICT (user_id) DO UPDATE SET key_id = excluded.key_id, public_key = excluded.public_key, counter = 0, created = excluded.created`,
+      )
+      .run(userId, keyId, publicKey, now);
+  }
+
+  getAttestKey(userId: string): { keyId: string; publicKey: Buffer; counter: number } | null {
+    const row = this.db.prepare("SELECT key_id, public_key, counter FROM attest_keys WHERE user_id = ?").get(userId) as
+      | { key_id: string; public_key: Uint8Array; counter: number }
+      | undefined;
+    return row ? { keyId: row.key_id, publicKey: Buffer.from(row.public_key), counter: row.counter } : null;
+  }
+
+  setAttestCounter(userId: string, counter: number): void {
+    this.db.prepare("UPDATE attest_keys SET counter = ? WHERE user_id = ?").run(counter, userId);
   }
 
   /** Users with a schedule and a way to start Live Activities. */

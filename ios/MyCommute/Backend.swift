@@ -7,6 +7,8 @@ enum Backend {
     struct Failure: LocalizedError {
         let status: Int
         let message: String
+        /// Set by the server for refusals the app can act on, e.g. "attest-needed".
+        var code: String?
         var errorDescription: String? { message }
     }
 
@@ -39,7 +41,10 @@ enum Backend {
     }
 
     private struct Stations: Decodable { let stations: [Station] }
-    private struct ErrorBody: Decodable { let error: String }
+    private struct ErrorBody: Decodable {
+        let error: String
+        let code: String?
+    }
     private struct Empty: Decodable {}
 
     static var baseURL: URL {
@@ -50,7 +55,27 @@ enum Backend {
     // MARK: Calls
 
     static func putConfig(_ config: ServerConfig) async throws {
-        let _: Empty = try await send("PUT", "/v1/me", body: config)
+        await AppAttestClient.shared.ensureAttested()
+        let _: Empty = try await send("PUT", "/v1/me", body: config, signed: true)
+    }
+
+    /// A one-time challenge to attest against; nil when the server has App Attest off.
+    static func attestChallenge() async throws -> String? {
+        struct Challenge: Decodable { let challenge: String }
+        do {
+            let c: Challenge = try await send("GET", "/v1/attest/challenge")
+            return c.challenge
+        } catch let failure as Failure where failure.status == 404 {
+            return nil
+        }
+    }
+
+    static func attest(keyId: String, attestation: Data, challenge: String) async throws {
+        struct Body: Encodable { let keyId: String; let attestation: String; let challenge: String }
+        let _: Empty = try await send(
+            "POST", "/v1/attest",
+            body: Body(keyId: keyId, attestation: attestation.base64EncodedString(), challenge: challenge)
+        )
     }
 
     static func deleteMe() async throws {
@@ -91,32 +116,49 @@ enum Backend {
 
     // MARK: Plumbing
 
-    private static func send<T: Decodable>(_ method: String, _ path: String, body: (any Encodable)? = nil) async throws -> T {
-        guard let value: T = try await sendAllowingEmpty(method, path, body: body) else {
+    private static func send<T: Decodable>(
+        _ method: String, _ path: String, body: (any Encodable)? = nil, signed: Bool = false
+    ) async throws -> T {
+        guard let value: T = try await sendAllowingEmpty(method, path, body: body, signed: signed) else {
             throw Failure(status: 0, message: "The server sent nothing back.")
         }
         return value
     }
 
-    private static func sendAllowingEmpty<T: Decodable>(_ method: String, _ path: String, body: (any Encodable)? = nil) async throws -> T? {
+    /// `signed` sends an App Attest assertion over the body. If the server says the install
+    /// needs attesting (a new one, or it lost our key), attest again and retry once.
+    private static func sendAllowingEmpty<T: Decodable>(
+        _ method: String, _ path: String, body: (any Encodable)? = nil, signed: Bool = false
+    ) async throws -> T? {
         guard let url = URL(string: path, relativeTo: baseURL) else { throw URLError(.badURL) }
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.timeoutInterval = 20
-        request.setValue("Bearer \(identity())", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(body)
+        let encoded = try body.map { try JSONEncoder().encode($0) }
+        for attempt in 0..<2 {
+            var request = URLRequest(url: url)
+            request.httpMethod = method
+            request.timeoutInterval = 20
+            request.setValue("Bearer \(identity())", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let encoded {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = encoded
+                if signed, let assertion = await AppAttestClient.shared.assertion(for: encoded) {
+                    request.setValue(assertion, forHTTPHeaderField: "X-App-Assertion")
+                }
+            }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else {
+                let failure = try? JSONDecoder().decode(ErrorBody.self, from: data)
+                if attempt == 0, status == 403, failure?.code == "attest-needed",
+                   await AppAttestClient.shared.ensureAttested(force: true) {
+                    continue
+                }
+                throw Failure(status: status, message: failure?.error ?? "Server error (\(status)).", code: failure?.code)
+            }
+            if status == 204 || data.isEmpty { return nil }
+            return try JSONDecoder().decode(T.self, from: data)
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error ?? "Server error (\(status))."
-            throw Failure(status: status, message: message)
-        }
-        if status == 204 || data.isEmpty { return nil }
-        return try JSONDecoder().decode(T.self, from: data)
+        throw Failure(status: 0, message: "The server sent nothing back.")
     }
 
     // MARK: Identity
