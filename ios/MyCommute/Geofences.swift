@@ -94,6 +94,7 @@ final class Geofences: NSObject, ObservableObject, CLLocationManagerDelegate {
         case .unsatisfied: entered = false
         default: return
         }
+        Telemetry.shared.record(region: region.rawValue, entered: entered)
         // Whether you're at work matters even with no commute running: the way home
         // starts only from the office.
         if region == .work { try? await Backend.putPresence(atWork: entered) }

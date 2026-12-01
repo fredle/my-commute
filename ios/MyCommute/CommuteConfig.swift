@@ -251,6 +251,7 @@ final class ConfigStore: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.configKey)
         Backend.forgetIdentity()
         await AppAttestClient.shared.forget()
+        Telemetry.shared.clear()
         config = CommuteConfig()
     }
 }

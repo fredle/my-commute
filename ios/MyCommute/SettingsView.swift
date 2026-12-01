@@ -94,6 +94,8 @@ struct SettingsView: View {
                     Text("A drive counts as slow when it's this much longer than with no traffic. The walk hides evening trains you couldn't reach in time.")
                 }
 
+                InsightsSection()
+
                 Section("Shortcuts") {
                     Text("“Start commute” and “Stop commute” are in the Shortcuts app and work with Siri, for days that aren't on your schedule.")
                         .font(.footnote)
