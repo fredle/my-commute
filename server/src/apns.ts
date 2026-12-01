@@ -27,6 +27,12 @@ export interface Alert {
 }
 
 const STALE_SECONDS = 10 * 60;
+/**
+ * Cloud NAT and firewalls drop idle TCP connections without telling either end, so a
+ * connection left over from the evening fails with ECONNRESET at the next morning's
+ * start. Reconnect after this much quiet instead of trusting it.
+ */
+const IDLE_RECONNECT_MS = 4 * 60 * 1000;
 
 export function startPayload(attributes: ActivityAttributes, state: ContentState, alert: Alert, now: number) {
   return {
@@ -59,7 +65,7 @@ export function endPayload(state: ContentState, now: number) {
 }
 
 export class Apns {
-  private readonly sessions = new Map<ApnsEnvironment, ClientHttp2Session>();
+  private readonly sessions = new Map<ApnsEnvironment, { session: ClientHttp2Session; lastUsed: number }>();
   private readonly token: () => string;
   private readonly config: ApnsConfig;
 
@@ -72,24 +78,49 @@ export class Apns {
     );
   }
 
-  private session(env: ApnsEnvironment): ClientHttp2Session {
+  private session(env: ApnsEnvironment, fresh = false): ClientHttp2Session {
     const existing = this.sessions.get(env);
-    if (existing && !existing.closed && !existing.destroyed) return existing;
+    const now = Date.now();
+    if (existing) {
+      const { session, lastUsed } = existing;
+      if (!fresh && !session.closed && !session.destroyed && now - lastUsed < IDLE_RECONNECT_MS) {
+        existing.lastUsed = now;
+        return session;
+      }
+      this.sessions.delete(env);
+      session.destroy();
+    }
     const host = env === "production" ? "https://api.push.apple.com" : "https://api.sandbox.push.apple.com";
     const session = connect(host);
-    session.on("error", () => this.sessions.delete(env));
-    session.on("close", () => this.sessions.delete(env));
-    session.on("goaway", () => this.sessions.delete(env));
-    this.sessions.set(env, session);
+    const forget = () => {
+      if (this.sessions.get(env)?.session === session) this.sessions.delete(env);
+    };
+    session.on("error", forget);
+    session.on("close", forget);
+    session.on("goaway", forget);
+    this.sessions.set(env, { session, lastUsed: now });
     return session;
   }
 
   /** `priority` 10 shows straight away and counts against Apple's budget; 5 is for routine refreshes. */
-  send(env: ApnsEnvironment, deviceToken: string, payload: object, priority: 5 | 10): Promise<PushResult> {
+  async send(env: ApnsEnvironment, deviceToken: string, payload: object, priority: 5 | 10): Promise<PushResult> {
+    const first = await this.sendOnce(env, deviceToken, payload, priority, false);
+    // No HTTP status means the connection failed, not Apple: try once more on a new one.
+    if (first.ok || first.status !== 0) return first;
+    return this.sendOnce(env, deviceToken, payload, priority, true);
+  }
+
+  private sendOnce(
+    env: ApnsEnvironment,
+    deviceToken: string,
+    payload: object,
+    priority: 5 | 10,
+    fresh: boolean,
+  ): Promise<PushResult> {
     return new Promise((resolve) => {
       let req;
       try {
-        req = this.session(env).request({
+        req = this.session(env, fresh).request({
           ":method": "POST",
           ":path": `/3/device/${deviceToken}`,
           authorization: `bearer ${this.token()}`,
@@ -110,6 +141,10 @@ export class Apns {
       req.setEncoding("utf8");
       req.on("data", (chunk: string) => (body += chunk));
       req.on("error", (error) => resolve({ ok: false, status, reason: String(error), gone: false }));
+      // A timed-out or reset stream can close without "end"; a second resolve is ignored.
+      req.on("close", () => {
+        if (!status) resolve({ ok: false, status: 0, reason: "stream closed", gone: false });
+      });
       req.on("end", () => {
         const reason = body ? (JSON.parse(body) as { reason?: string }).reason : undefined;
         resolve({
@@ -124,7 +159,7 @@ export class Apns {
   }
 
   close(): void {
-    for (const s of this.sessions.values()) s.close();
+    for (const { session } of this.sessions.values()) session.close();
     this.sessions.clear();
   }
 }

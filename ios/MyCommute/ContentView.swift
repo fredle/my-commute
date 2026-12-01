@@ -165,7 +165,12 @@ struct CommuteSummary: View {
                     if let late = d.late, late > 0 { Text("+\(late)").foregroundStyle(.orange) }
                     Text(d.destination).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    if let p = d.platform { Text("Plat \(p)").foregroundStyle(.secondary) }
+                    if let p = d.platform {
+                        Text("Plat \(p)").foregroundStyle(.secondary)
+                    } else if let p = d.expectedPlatform {
+                        Text("Plat \(p)?").italic().foregroundStyle(.tertiary)
+                            .accessibilityLabel("Expected platform \(p)")
+                    }
                 }
                 .font(.subheadline)
             }

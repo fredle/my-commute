@@ -56,6 +56,8 @@ export interface Departure {
   /** Minutes late against the timetable, when known. */
   late: number | null;
   platform: string | null;
+  /** When `platform` isn't announced yet: the one this train has usually used. */
+  expectedPlatform: string | null;
   destination: string;
 }
 
@@ -90,6 +92,8 @@ export interface Service {
   expected: number | null;
   cancelled: boolean;
   platform: string | null;
+  /** Filled in from history (platforms.ts) when `platform` is null. */
+  expectedPlatform?: string | null;
   destination: string;
   /** Why it is cancelled or late, shortened, when the feed says. */
   reason: string | null;

@@ -119,7 +119,13 @@ struct CommuteDetails: View {
                 ForEach(state.departures.prefix(3), id: \.self) { d in
                     HStack(spacing: 2) {
                         Text(d.date, style: .time)
-                        if let p = d.platform { Text("P\(p)").font(.caption2).foregroundStyle(.secondary) }
+                        if let p = d.platform {
+                            Text("P\(p)").font(.caption2).foregroundStyle(.secondary)
+                        } else if let p = d.expectedPlatform {
+                            // A question mark marks a prediction from earlier days, not an announcement.
+                            Text("P\(p)?").font(.caption2).italic().foregroundStyle(.tertiary)
+                                .accessibilityLabel("Expected platform \(p)")
+                        }
                     }
                 }
             }

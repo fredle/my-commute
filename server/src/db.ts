@@ -1,6 +1,7 @@
-// SQLite storage (Node's built-in driver). Two tables: what each user set up, and
-// the commutes that are running or have run.
+// SQLite storage (Node's built-in driver): what each user set up, the commutes that
+// are running or have run, and the platforms trains have used (no user data in that one).
 import { DatabaseSync } from "node:sqlite";
+import type { DayType, PlatformHistory, ServiceKey } from "./platforms.ts";
 import type { ContentState, Direction, Stage, UserConfig } from "./types.ts";
 
 export interface CommuteRow {
@@ -48,7 +49,7 @@ function toCommute(r: RawCommute): CommuteRow {
   };
 }
 
-export class Store {
+export class Store implements PlatformHistory {
   private readonly db: DatabaseSync;
 
   constructor(path: string) {
@@ -77,6 +78,15 @@ export class Store {
         UNIQUE (user_id, direction, day_key)
       );
       CREATE INDEX IF NOT EXISTS commutes_running ON commutes (ended);
+      CREATE TABLE IF NOT EXISTS platforms_seen (
+        station TEXT NOT NULL,
+        time TEXT NOT NULL,
+        destination TEXT NOT NULL,
+        day_type TEXT NOT NULL,
+        date TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        PRIMARY KEY (station, time, destination, date)
+      );
     `);
   }
 
@@ -166,9 +176,36 @@ export class Store {
     this.db.prepare(`UPDATE commutes SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
   }
 
-  /** Finished commutes are kept a week for troubleshooting, then dropped. */
+  recordPlatform(key: ServiceKey, platform: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO platforms_seen (station, time, destination, day_type, date, platform) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (station, time, destination, date) DO UPDATE SET platform = excluded.platform`,
+      )
+      .run(key.station, key.time, key.destination, key.dayType, key.date, platform);
+  }
+
+  platformsSeen(
+    key: Omit<ServiceKey, "date" | "dayType">,
+    dayType: DayType | null,
+    before: string,
+    limit: number,
+  ): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT platform FROM platforms_seen
+         WHERE station = ? AND time = ? AND destination = ? AND date < ? AND (? IS NULL OR day_type = ?)
+         ORDER BY date DESC LIMIT ?`,
+      )
+      .all(key.station, key.time, key.destination, before, dayType, dayType, limit) as { platform: string }[];
+    return rows.map((r) => r.platform);
+  }
+
+  /** Finished commutes are kept a week for troubleshooting, then dropped; platforms 90 days. */
   prune(now: number): void {
     this.db.prepare("DELETE FROM commutes WHERE ended IS NOT NULL AND ended < ?").run(now - 7 * 86_400_000);
+    const cutoff = new Date(now - 90 * 86_400_000).toISOString().slice(0, 10);
+    this.db.prepare("DELETE FROM platforms_seen WHERE date < ?").run(cutoff);
   }
 
   close(): void {

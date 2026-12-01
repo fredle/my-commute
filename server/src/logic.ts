@@ -75,6 +75,7 @@ export function makeState(input: StateInput): ContentState {
         time: s.expected as number,
         late: s.expected === s.scheduled ? null : Math.round(((s.expected as number) - s.scheduled) / 60),
         platform: s.platform,
+        expectedPlatform: s.platform ? null : (s.expectedPlatform ?? null),
         destination: s.destination,
       }));
 

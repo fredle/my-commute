@@ -39,6 +39,8 @@ struct CommuteAttributes: ActivityAttributes {
         /// Minutes late against the timetable, when known.
         var late: Int?
         var platform: String?
+        /// Until `platform` is announced: the one this train has usually used on recent days.
+        var expectedPlatform: String?
         var destination: String
 
         var date: Date { Date(timeIntervalSince1970: time) }

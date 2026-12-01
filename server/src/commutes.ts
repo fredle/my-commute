@@ -7,6 +7,7 @@ import { bankHolidays } from "./bankHolidays.ts";
 import type { CommuteRow, Store } from "./db.ts";
 import type { DriveTimes } from "./drive.ts";
 import { makeState, needs, newProblems, sameContent } from "./logic.ts";
+import { applyHistory } from "./platforms.ts";
 import * as nationalRail from "./rail/nationalRail.ts";
 import type { NationalRailConfig } from "./rail/nationalRail.ts";
 import * as tfl from "./rail/tfl.ts";
@@ -51,6 +52,19 @@ export class Commutes {
   private async trains(config: UserConfig, direction: Direction, now: Date): Promise<TrainSnapshot | null> {
     const route = legs(config, direction);
     if (!route) return null;
+    const snap = await this.liveTrains(route, now);
+    // Only the National Rail feed has timetabled times that identify a train from day to day.
+    if (route.from.network === "nr" && route.to.network === "nr" && this.deps.nationalRail) {
+      try {
+        applyHistory(this.deps.store, route.from.id, snap.services);
+      } catch (error) {
+        this.deps.log("platform history failed", { error: String(error) });
+      }
+    }
+    return snap;
+  }
+
+  private async liveTrains(route: { from: Station; to: Station }, now: Date): Promise<TrainSnapshot> {
     if (route.from.network === "nr" && route.to.network === "nr") {
       if (this.deps.nationalRail) {
         return nationalRail.snapshot(this.deps.nationalRail, route.from.id, route.to.id, now);
