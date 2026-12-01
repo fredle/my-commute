@@ -34,6 +34,13 @@ export interface UserConfig {
   /** The station you drive to in the morning, and the one you travel to. */
   homeStation: Station | null;
   workStation: Station | null;
+  /**
+   * Where the journey changes trains, when it does (National Rail only). Older saved
+   * configs don't have it, so read it as `?? null`.
+   */
+  changeStation?: Station | null;
+  /** Minutes needed to get from one train to the next at `changeStation`; read as `?? 5`. */
+  changeMinutes?: number;
   schedule: ScheduleEntry[];
   /** A drive this many minutes slower than it is with no traffic counts as a problem. */
   slowDriveMinutes: number;
@@ -50,9 +57,22 @@ export interface UserConfig {
 
 export type Stage = "beforeLeaving" | "driving" | "atStation" | "onTrain" | "arrived";
 
+/** The train you'd change onto at the change station. */
+export interface Onward {
+  time: number;
+  late: number | null;
+  platform: string | null;
+  expectedPlatform: string | null;
+  destination: string;
+}
+
 export interface Departure {
   /** Unix seconds, expected (not scheduled) departure. */
   time: number;
+  /** Unix seconds, expected arrival at the change station, when the journey has one. */
+  arrive: number | null;
+  /** The first train from the change station you can still catch after this one. */
+  onward: Onward | null;
   /** Minutes late against the timetable, when known. */
   late: number | null;
   platform: string | null;
@@ -67,6 +87,8 @@ export interface ContentState {
   departures: Departure[];
   driveMinutes: number | null;
   stage: Stage;
+  /** Unix seconds you reach the change station (on the train you're on, or the first you could catch). */
+  changeAt: number | null;
   updated: number;
 }
 
@@ -76,6 +98,8 @@ export interface ActivityAttributes {
   direction: Direction;
   fromName: string;
   toName: string;
+  /** Where you change trains, if you do. */
+  viaName: string | null;
 }
 
 export interface LineStatus {
@@ -92,6 +116,8 @@ export interface Service {
   expected: number | null;
   cancelled: boolean;
   platform: string | null;
+  /** Unix seconds, expected arrival at the destination the board was filtered to, when the feed says. */
+  arrival?: number | null;
   /** Filled in from history (platforms.ts) when `platform` is null. */
   expectedPlatform?: string | null;
   destination: string;

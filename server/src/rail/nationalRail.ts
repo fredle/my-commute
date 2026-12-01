@@ -16,7 +16,15 @@ interface Location {
   crs?: string;
 }
 
+interface CallingPointDTO {
+  crs?: string;
+  st?: string;
+  et?: string;
+  isCancelled?: boolean;
+}
+
 export interface ServiceDTO {
+  subsequentCallingPoints?: { callingPoint?: CallingPointDTO[] | null }[] | null;
   std?: string;
   etd?: string;
   platform?: string | null;
@@ -34,10 +42,26 @@ export interface BoardDTO {
 export async function snapshot(config: NationalRailConfig, from: string, to: string, now: Date): Promise<TrainSnapshot> {
   const url = `${config.baseUrl}/GetDepBoardWithDetails/${encodeURIComponent(from)}?numRows=9&filterCrs=${encodeURIComponent(to)}&filterType=to&timeWindow=120`;
   const board = await fetchJson<BoardDTO>(url, { headers: { "x-apikey": config.apiKey }, ttlSeconds: 45 });
-  return parseBoard(board, now);
+  return parseBoard(board, now, to);
 }
 
-export function parseBoard(board: BoardDTO, now: Date): TrainSnapshot {
+/** When the train reaches `to`: its expected time, or the timetable plus the delay it has already. */
+function arrivalAt(s: ServiceDTO, to: string, now: Date, delaySeconds: number | null): number | null {
+  for (const group of s.subsequentCallingPoints ?? []) {
+    const point = (group.callingPoint ?? []).find((p) => p.crs === to);
+    if (!point || point.isCancelled || !point.st) continue;
+    const scheduled = ukClockToUnix(point.st, now);
+    if (scheduled === null) return null;
+    const et = (point.et ?? "").trim();
+    if (/^\d{2}:\d{2}$/.test(et)) return ukClockToUnix(et, now);
+    if (/^on time$/i.test(et)) return scheduled;
+    return delaySeconds === null ? null : scheduled + delaySeconds;
+  }
+  return null;
+}
+
+/** `to` is the CRS code the board was filtered to; it lets each service report its arrival there. */
+export function parseBoard(board: BoardDTO, now: Date, to?: string): TrainSnapshot {
   const services: Service[] = [];
   for (const s of board.trainServices ?? []) {
     const scheduled = s.std ? ukClockToUnix(s.std, now) : null;
@@ -55,6 +79,7 @@ export function parseBoard(board: BoardDTO, now: Date): TrainSnapshot {
       expected,
       cancelled,
       platform: s.platform ? String(s.platform) : null,
+      arrival: to && !cancelled ? arrivalAt(s, to, now, expected === null ? null : expected - scheduled) : null,
       destination: (s.destination ?? []).map((d) => d.locationName ?? "").filter(Boolean).join(" & "),
       reason: why ? shortReason(why, 40) : null,
     });

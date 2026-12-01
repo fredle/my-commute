@@ -36,10 +36,31 @@ export function legs(config: UserConfig, direction: Direction): { from: Station;
     : { from: config.workStation, to: config.homeStation };
 }
 
-export function attributesFor(config: UserConfig, commuteId: string, direction: Direction): ActivityAttributes | null {
+const DEFAULT_CHANGE_MINUTES = 5;
+
+export interface Journey {
+  /** One leg, or two when the journey changes trains. In travel order. */
+  legs: { from: Station; to: Station }[];
+  via: Station | null;
+  changeMinutes: number;
+}
+
+export function journey(config: UserConfig, direction: Direction): Journey | null {
   const route = legs(config, direction);
   if (!route) return null;
-  return { commuteId, direction, fromName: route.from.name, toName: route.to.name };
+  const via = config.changeStation ?? null;
+  const changeMinutes = config.changeMinutes ?? DEFAULT_CHANGE_MINUTES;
+  // A change only works with National Rail at both ends; anything else is a single leg.
+  if (!via || route.from.network !== "nr" || route.to.network !== "nr") return { legs: [route], via: null, changeMinutes };
+  return { legs: [{ from: route.from, to: via }, { from: via, to: route.to }], via, changeMinutes };
+}
+
+export function attributesFor(config: UserConfig, commuteId: string, direction: Direction): ActivityAttributes | null {
+  const route = journey(config, direction);
+  if (!route) return null;
+  const { from } = route.legs[0]!;
+  const { to } = route.legs[route.legs.length - 1]!;
+  return { commuteId, direction, fromName: from.name, toName: to.name, viaName: route.via?.name ?? null };
 }
 
 export class Commutes {
@@ -49,9 +70,7 @@ export class Commutes {
     this.deps = deps;
   }
 
-  private async trains(config: UserConfig, direction: Direction, now: Date): Promise<TrainSnapshot | null> {
-    const route = legs(config, direction);
-    if (!route) return null;
+  private async trains(route: { from: Station; to: Station }, now: Date): Promise<TrainSnapshot> {
     const snap = await this.liveTrains(route, now);
     // Only the National Rail feed has timetabled times that identify a train from day to day.
     if (route.from.network === "nr" && route.to.network === "nr" && this.deps.nationalRail) {
@@ -93,15 +112,26 @@ export class Commutes {
   }
 
   /** What the Live Activity should show now. Feeds that fail are left out rather than failing it all. */
-  async compute(config: UserConfig, direction: Direction, stage: Stage, now = new Date()): Promise<ContentState> {
-    const want = needs(direction, stage);
-    const [train, drive] = await Promise.all([
-      want.trains
-        ? this.trains(config, direction, now).catch((e: unknown) => {
+  async compute(
+    config: UserConfig,
+    direction: Direction,
+    stage: Stage,
+    now = new Date(),
+    previous: ContentState | null = null,
+  ): Promise<ContentState> {
+    const plan = journey(config, direction);
+    const want = needs(direction, stage, plan?.via != null);
+    const leg = (i: number) =>
+      plan && want.trains
+        ? this.trains(plan.legs[i]!, now).catch((e: unknown) => {
             this.deps.log("trains failed", { error: String(e) });
             return null;
           })
-        : null,
+        : null;
+    // Once on the first train only the second leg matters.
+    const [train, change, drive] = await Promise.all([
+      plan?.via && stage === "onTrain" ? null : leg(0),
+      plan?.via ? leg(1) : null,
       want.drive
         ? this.driveTime(config, direction).catch((e: unknown) => {
             this.deps.log("drive failed", { error: String(e) });
@@ -113,6 +143,9 @@ export class Commutes {
       direction,
       stage,
       train,
+      change: plan?.via
+        ? { name: plan.via.name, minutes: plan.changeMinutes, train: change, boardedArrival: previous?.changeAt ?? null }
+        : null,
       drive,
       slowDriveMinutes: config.slowDriveMinutes,
       walkMinutes: config.walkMinutes,
@@ -247,7 +280,7 @@ export class Commutes {
 
   private async refresh(commute: CommuteRow, config: UserConfig, now: Date, force: boolean): Promise<void> {
     if (!commute.activityToken || !this.deps.apns) return;
-    const state = await this.compute(config, commute.direction, commute.stage, now);
+    const state = await this.compute(config, commute.direction, commute.stage, now, commute.lastState);
     const changed = !commute.lastState || !sameContent(commute.lastState, state);
     const heartbeat = now.getTime() - commute.lastPush >= HEARTBEAT_SECONDS * 1000;
     if (!force && !changed && !heartbeat) return;
@@ -278,7 +311,7 @@ function sec(d: Date): number {
 }
 
 function emptyState(stage: Stage, now: Date): ContentState {
-  return { problems: [], departures: [], driveMinutes: null, stage, updated: sec(now) };
+  return { problems: [], departures: [], driveMinutes: null, stage, changeAt: null, updated: sec(now) };
 }
 
 function startAlert(a: ActivityAttributes, state: ContentState): Alert {

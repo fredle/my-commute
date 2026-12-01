@@ -61,6 +61,10 @@ struct CommuteConfig: Codable, Equatable {
     var work: Place?
     var homeStation: Station?
     var workStation: Station?
+    /// Where the journey changes trains, if it does (National Rail stations only).
+    var changeStation: Station?
+    /// Optional so a config saved before this existed still decodes; read `changeTime`.
+    var changeMinutes: Int?
     var week: [DayPlan] = (1...7).map { DayPlan(day: $0, enabled: $0 <= 5, toWork: 7 * 60, toHome: 17 * 60 + 30) }
     var slowDriveMinutes = 10
     var walkMinutes = 8
@@ -68,6 +72,14 @@ struct CommuteConfig: Codable, Equatable {
     var bankHolidayRegion = BankHolidayRegion.englandAndWales
     /// No scheduled commutes up to and including this day.
     var pausedUntil: Date?
+
+    var changeTime: Int {
+        get { changeMinutes ?? 5 }
+        set { changeMinutes = newValue }
+    }
+
+    /// A change only makes sense between National Rail stations, and not at either end.
+    var canChange: Bool { homeStation?.network == "nr" && workStation?.network == "nr" }
 
     var isComplete: Bool { home != nil && work != nil && homeStation != nil && workStation != nil }
 
@@ -103,6 +115,8 @@ struct ServerConfig: Encodable {
     var home: Coordinate?
     var homeStation: Station?
     var workStation: Station?
+    var changeStation: Station?
+    var changeMinutes: Int
     var schedule: [Entry]
     var slowDriveMinutes: Int
     var walkMinutes: Int
@@ -120,6 +134,10 @@ struct ServerConfig: Encodable {
         }
         homeStation = config.homeStation
         workStation = config.workStation
+        changeMinutes = config.changeTime
+        if config.canChange, let via = config.changeStation, via.id != config.homeStation?.id, via.id != config.workStation?.id {
+            changeStation = via
+        }
         schedule = config.week.filter(\.enabled).flatMap { plan in
             [
                 Entry(day: plan.day, direction: .toWork, start: Self.clock(plan.toWork)),

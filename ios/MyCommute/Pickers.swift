@@ -100,6 +100,8 @@ struct StationPicker: View {
     let title: String
     /// Suggests the stations nearest here before anything is typed.
     let near: Place?
+    /// Hides Tube and DLR stations, for places only National Rail can serve.
+    var nationalRailOnly = false
     @Binding var station: Station?
     @State private var query = ""
     @State private var results: [Station] = []
@@ -112,7 +114,7 @@ struct StationPicker: View {
                 Text(error).font(.footnote).foregroundStyle(.red)
             }
             Section(query.isEmpty && near != nil ? "Nearby" : "") {
-                ForEach(results) { s in
+                ForEach(results.filter { !nationalRailOnly || $0.network == "nr" }) { s in
                     Button {
                         station = s
                         dismiss()

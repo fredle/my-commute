@@ -68,11 +68,25 @@ export function userConfig(body: unknown): UserConfig {
   const token = o.pushToStartToken;
   if (token !== null && token !== undefined) str(token, "pushToStartToken", /^[0-9a-f]{32,400}$/i);
 
+  const homeStation = o.homeStation == null ? null : station(o.homeStation, "homeStation");
+  const workStation = o.workStation == null ? null : station(o.workStation, "workStation");
+  const changeStation = o.changeStation == null ? null : station(o.changeStation, "changeStation");
+  if (changeStation) {
+    if (changeStation.network !== "nr" || homeStation?.network !== "nr" || workStation?.network !== "nr") {
+      throw new Invalid("a change of train needs National Rail stations all the way");
+    }
+    if (changeStation.id === homeStation.id || changeStation.id === workStation.id) {
+      throw new Invalid("changeStation must differ from the two ends");
+    }
+  }
+
   return {
     timeZone,
     home: o.home == null ? null : coordinate(o.home, "home"),
-    homeStation: o.homeStation == null ? null : station(o.homeStation, "homeStation"),
-    workStation: o.workStation == null ? null : station(o.workStation, "workStation"),
+    homeStation,
+    workStation,
+    changeStation,
+    changeMinutes: o.changeMinutes == null ? 5 : num(o.changeMinutes, "changeMinutes", 0, 30),
     schedule: o.schedule.map(scheduleEntry),
     slowDriveMinutes: num(o.slowDriveMinutes, "slowDriveMinutes", 1, 120),
     walkMinutes: num(o.walkMinutes, "walkMinutes", 0, 60),

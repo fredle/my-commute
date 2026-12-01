@@ -13,10 +13,24 @@ export const LATE_MINUTES = 5;
 /** Only trains leaving within this window are checked for cancellations and delays. */
 const WATCH_MINUTES = 30;
 
+export interface ChangeInput {
+  /** Where the journey changes trains. */
+  name: string;
+  /** Minutes needed to get off one train and onto the next. */
+  minutes: number;
+  /** Trains from the change station to the end; null when that feed failed. */
+  train: TrainSnapshot | null;
+  /** Unix seconds you reach the change station on the train you're on, from the last state. */
+  boardedArrival: number | null;
+}
+
 export interface StateInput {
   direction: Direction;
   stage: Stage;
+  /** Trains from the start station (to the change station, if there is one). */
   train: TrainSnapshot | null;
+  /** The second leg; present only for journeys with a change. */
+  change?: ChangeInput | null;
   drive: DriveEstimate | null;
   slowDriveMinutes: number;
   /** Walk between work and its station, for the evening. */
@@ -25,13 +39,16 @@ export interface StateInput {
   timeZone: string;
 }
 
-/** Which data a stage needs: no point fetching trains once you're on one. */
-export function needs(direction: Direction, stage: Stage): { trains: boolean; drive: boolean } {
+/**
+ * Which data a stage needs: no point fetching trains once you're on one, unless the
+ * journey changes, when the second train still matters.
+ */
+export function needs(direction: Direction, stage: Stage, hasChange = false): { trains: boolean; drive: boolean } {
   if (stage === "arrived") return { trains: false, drive: false };
   if (direction === "toWork") {
-    return { trains: stage !== "onTrain", drive: stage === "beforeLeaving" };
+    return { trains: stage !== "onTrain" || hasChange, drive: stage === "beforeLeaving" };
   }
-  return { trains: stage === "beforeLeaving" || stage === "atStation", drive: true };
+  return { trains: stage === "beforeLeaving" || stage === "atStation" || (hasChange && stage === "onTrain"), drive: true };
 }
 
 /** Minutes from now until you could be on the platform. */
@@ -43,51 +60,106 @@ export function minutesToPlatform(input: Pick<StateInput, "direction" | "stage" 
   return input.walkMinutes + PLATFORM_MINUTES;
 }
 
-export function makeState(input: StateInput): ContentState {
-  const { train, drive, now, timeZone } = input;
+/**
+ * Problems and the next catchable trains from one board. `label` names the station for
+ * a change, so its lines read "Reading 08:12 cancelled" rather than being mistaken for
+ * the first train's.
+ */
+function inspect(train: TrainSnapshot, earliest: number, timeZone: string, label = "") {
   const problems: string[] = [];
-  let departures: Departure[] = [];
-  const nowSec = Math.floor(now.getTime() / 1000);
+  const at = (t: number) => (label ? `${label} ${clock(t, timeZone)}` : clock(t, timeZone));
+  // A train counts as catchable on whichever of its times is later.
+  const reachable = train.services.filter((s) => Math.max(s.scheduled, s.expected ?? s.scheduled) >= earliest);
 
-  if (train) {
-    const earliest = nowSec + minutesToPlatform(input) * 60;
-    // A train counts as catchable on whichever of its times is later.
-    const reachable = train.services.filter((s) => Math.max(s.scheduled, s.expected ?? s.scheduled) >= earliest);
+  if (!train.status.good) problems.push(`🚆 ${label ? `${label}: ` : ""}${train.status.text}`);
 
-    if (!train.status.good) problems.push(`🚆 ${train.status.text}`);
-
-    for (const s of reachable.filter((s) => s.scheduled - earliest <= WATCH_MINUTES * 60).slice(0, 3)) {
-      const why = s.reason ? `: ${s.reason}` : "";
-      if (s.cancelled) {
-        problems.push(`🚆 ${clock(s.scheduled, timeZone)} cancelled${why}`);
-      } else if (s.expected === null) {
-        problems.push(`🚆 ${clock(s.scheduled, timeZone)} delayed${why}`);
-      } else if (s.expected - s.scheduled >= LATE_MINUTES * 60) {
-        problems.push(`🚆 ${clock(s.scheduled, timeZone)} ${Math.round((s.expected - s.scheduled) / 60)} min late${why}`);
-      }
-    }
-
-    departures = reachable
-      .filter((s) => !s.cancelled && s.expected !== null)
-      .sort((a, b) => (a.expected as number) - (b.expected as number))
-      .slice(0, 3)
-      .map((s) => ({
-        time: s.expected as number,
-        late: s.expected === s.scheduled ? null : Math.round(((s.expected as number) - s.scheduled) / 60),
-        platform: s.platform,
-        expectedPlatform: s.platform ? null : (s.expectedPlatform ?? null),
-        destination: s.destination,
-      }));
-
-    const first = departures[0];
-    if (!first) {
-      problems.push("🚆 No trains listed");
-    } else if (problems.length === 0 && first.time - earliest > TRAIN_GAP_MINUTES * 60) {
-      problems.push(`🚆 Next train ${clock(first.time, timeZone)}`);
+  for (const s of reachable.filter((s) => s.scheduled - earliest <= WATCH_MINUTES * 60).slice(0, 3)) {
+    const why = s.reason ? `: ${s.reason}` : "";
+    if (s.cancelled) {
+      problems.push(`🚆 ${at(s.scheduled)} cancelled${why}`);
+    } else if (s.expected === null) {
+      problems.push(`🚆 ${at(s.scheduled)} delayed${why}`);
+    } else if (s.expected - s.scheduled >= LATE_MINUTES * 60) {
+      problems.push(`🚆 ${at(s.scheduled)} ${Math.round((s.expected - s.scheduled) / 60)} min late${why}`);
     }
   }
 
-  const showDrive = drive !== null && needs(input.direction, input.stage).drive;
+  const departures: Departure[] = reachable
+    .filter((s) => !s.cancelled && s.expected !== null)
+    .sort((a, b) => (a.expected as number) - (b.expected as number))
+    .slice(0, 3)
+    .map((s) => ({
+      time: s.expected as number,
+      arrive: s.arrival ?? null,
+      onward: null,
+      late: s.expected === s.scheduled ? null : Math.round(((s.expected as number) - s.scheduled) / 60),
+      platform: s.platform,
+      expectedPlatform: s.platform ? null : (s.expectedPlatform ?? null),
+      destination: s.destination,
+    }));
+
+  const first = departures[0];
+  if (!first) {
+    problems.push(label ? `🚆 ${label}: no trains listed` : "🚆 No trains listed");
+  } else if (problems.length === 0 && first.time - earliest > TRAIN_GAP_MINUTES * 60) {
+    problems.push(label ? `🚆 ${label}: next train ${clock(first.time, timeZone)}` : `🚆 Next train ${clock(first.time, timeZone)}`);
+  }
+  return { problems, departures };
+}
+
+export function makeState(input: StateInput): ContentState {
+  const { train, drive, now, timeZone } = input;
+  const change = input.change ?? null;
+  const problems: string[] = [];
+  let departures: Departure[] = [];
+  let changeAt: number | null = null;
+  const nowSec = Math.floor(now.getTime() / 1000);
+
+  if (change && input.stage === "onTrain") {
+    // On the first train: what matters is what leaves the change station.
+    changeAt = change.boardedArrival;
+    const readyAt = Math.max(nowSec + PLATFORM_MINUTES * 60, (changeAt ?? nowSec) + change.minutes * 60);
+    // Once you've had time to change, you're on the second train and there's nothing to add.
+    const changed = changeAt !== null && nowSec > changeAt + (change.minutes + 10) * 60;
+    if (change.train && !changed) {
+      const r = inspect(change.train, readyAt, timeZone, change.name);
+      problems.push(...r.problems);
+      departures = r.departures;
+    }
+  } else if (train) {
+    const r = inspect(train, nowSec + minutesToPlatform(input) * 60, timeZone);
+    problems.push(...r.problems);
+    departures = r.departures;
+
+    const second = change?.train;
+    if (change && second) {
+      const options = second.services
+        .filter((s) => !s.cancelled && s.expected !== null)
+        .sort((a, b) => (a.expected as number) - (b.expected as number));
+      // Pair each train with the first one from the change station it can still connect to.
+      departures = departures.map((d) => {
+        if (d.arrive === null) return d;
+        const ready = d.arrive + change.minutes * 60;
+        const next = options.find((s) => (s.expected as number) >= ready);
+        if (!next) return d;
+        return {
+          ...d,
+          onward: {
+            time: next.expected as number,
+            late: next.expected === next.scheduled ? null : Math.round(((next.expected as number) - next.scheduled) / 60),
+            platform: next.platform,
+            expectedPlatform: next.platform ? null : (next.expectedPlatform ?? null),
+            destination: next.destination,
+          },
+        };
+      });
+      const arrive = departures[0]?.arrive ?? null;
+      if (arrive !== null) problems.push(...inspect(second, arrive + change.minutes * 60, timeZone, change.name).problems);
+    }
+    changeAt = departures[0]?.arrive ?? null;
+  }
+
+  const showDrive = drive !== null && needs(input.direction, input.stage, change !== null).drive;
   if (showDrive && drive.minutes - drive.usualMinutes >= input.slowDriveMinutes) {
     problems.push(`🚗 Drive ${drive.minutes} min (+${drive.minutes - drive.usualMinutes})`);
   }
@@ -97,6 +169,7 @@ export function makeState(input: StateInput): ContentState {
     departures,
     driveMinutes: showDrive ? drive.minutes : null,
     stage: input.stage,
+    changeAt,
     updated: nowSec,
   };
 }

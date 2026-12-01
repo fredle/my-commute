@@ -65,8 +65,11 @@ Build and TestFlight mechanics are in [ios-build-and-testflight.md](ios-build-an
 
 ## Known limits
 
-- One train with no changes, both stations on the same network. Journeys that change
-  trains (or switch between National Rail and the Tube) aren't supported yet.
+- One change of train at most, and only between National Rail stations (including the
+  Elizabeth line and Overground). Journeys that switch between National Rail and the
+  Tube or DLR, or change more than once, aren't supported yet. Connections are matched
+  from the first train's expected arrival plus the user's "time to change"; the board
+  only lists trains for two hours ahead.
 - The first leg is assumed to be a drive. Walking or cycling to the station isn't
   modelled; the drive line just goes unused.
 - Drive time is from home (morning) or from the station (evening). Once you've left

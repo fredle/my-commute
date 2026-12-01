@@ -15,7 +15,7 @@ struct CommuteLiveActivity: Widget {
                     StatusIcon(state: state)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text("\(context.attributes.fromName) → \(context.attributes.toName)")
+                    Text(context.attributes.routeTitle)
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                 }
@@ -62,7 +62,7 @@ struct CommuteLockScreenView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("\(attributes.fromName) → \(attributes.toName)")
+                Text(attributes.routeTitle)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -113,22 +113,48 @@ struct CommuteDetails: View {
     }
 
     @ViewBuilder private var trains: some View {
-        if !state.departures.isEmpty {
+        if state.departures.contains(where: { $0.onward != nil }) {
+            // With a change, each row is a train and the one you'd change onto: 07:32 P3 → 08:12 P4.
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(state.departures.prefix(2), id: \.self) { d in
+                    HStack(spacing: 6) {
+                        Image(systemName: "tram.fill")
+                        Text(d.date, style: .time)
+                        PlatformLabel(platform: d.platform, expected: d.expectedPlatform)
+                        if let onward = d.onward {
+                            Image(systemName: "arrow.right").font(.caption2).foregroundStyle(.secondary)
+                            Text(onward.date, style: .time)
+                            PlatformLabel(platform: onward.platform, expected: onward.expectedPlatform)
+                        }
+                    }
+                }
+            }
+        } else if !state.departures.isEmpty {
             HStack(spacing: 8) {
                 Image(systemName: "tram.fill")
                 ForEach(state.departures.prefix(3), id: \.self) { d in
                     HStack(spacing: 2) {
                         Text(d.date, style: .time)
-                        if let p = d.platform {
-                            Text("P\(p)").font(.caption2).foregroundStyle(.secondary)
-                        } else if let p = d.expectedPlatform {
-                            // A question mark marks a prediction from earlier days, not an announcement.
-                            Text("P\(p)?").font(.caption2).italic().foregroundStyle(.tertiary)
-                                .accessibilityLabel("Expected platform \(p)")
-                        }
+                        PlatformLabel(platform: d.platform, expected: d.expectedPlatform)
                     }
                 }
             }
+        }
+    }
+}
+
+/// "P4" once the platform is announced; "P4?" in a lighter italic when it's only the
+/// platform this train has usually used.
+struct PlatformLabel: View {
+    let platform: String?
+    let expected: String?
+
+    var body: some View {
+        if let p = platform {
+            Text("P\(p)").font(.caption2).foregroundStyle(.secondary)
+        } else if let p = expected {
+            Text("P\(p)?").font(.caption2).italic().foregroundStyle(.tertiary)
+                .accessibilityLabel("Expected platform \(p)")
         }
     }
 }

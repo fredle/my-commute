@@ -33,9 +33,24 @@ enum CommuteStage: String, Codable, Hashable, Sendable {
 }
 
 struct CommuteAttributes: ActivityAttributes {
+    /// The train you change onto at the change station.
+    struct Onward: Codable, Hashable, Sendable {
+        var time: Double
+        var late: Int?
+        var platform: String?
+        var expectedPlatform: String?
+        var destination: String
+
+        var date: Date { Date(timeIntervalSince1970: time) }
+    }
+
     struct Departure: Codable, Hashable, Sendable {
         /// Unix seconds, expected departure.
         var time: Double
+        /// Unix seconds you reach the change station on this train, when the journey has one.
+        var arrive: Double?
+        /// The first train from the change station you can still catch after this one.
+        var onward: Onward?
         /// Minutes late against the timetable, when known.
         var late: Int?
         var platform: String?
@@ -53,6 +68,8 @@ struct CommuteAttributes: ActivityAttributes {
         var departures: [Departure]
         var driveMinutes: Int?
         var stage: CommuteStage
+        /// Unix seconds you reach the change station, if the journey has one.
+        var changeAt: Double?
         /// Unix seconds.
         var updated: Double
 
@@ -74,4 +91,13 @@ struct CommuteAttributes: ActivityAttributes {
     var direction: CommuteDirection
     var fromName: String
     var toName: String
+    /// Where you change trains, if you do.
+    var viaName: String?
+
+    /// "Hayes → Liverpool Street", or "… via Paddington" when the journey changes.
+    var routeTitle: String {
+        let base = "\(fromName) → \(toName)"
+        guard let viaName else { return base }
+        return "\(base) via \(viaName)"
+    }
 }

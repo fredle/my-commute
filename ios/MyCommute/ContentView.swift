@@ -126,7 +126,7 @@ private struct RunningCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(activity.attributes.fromName) → \(activity.attributes.toName)")
+            Text(activity.attributes.routeTitle)
                 .font(.headline)
             CommuteSummary(direction: activity.attributes.direction, state: state ?? activity.content.state)
             Button(role: .destructive) {
@@ -173,6 +173,23 @@ struct CommuteSummary: View {
                     }
                 }
                 .font(.subheadline)
+                if let onward = d.onward {
+                    HStack {
+                        Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
+                        Text(onward.date, style: .time).monospacedDigit()
+                        if let late = onward.late, late > 0 { Text("+\(late)").foregroundStyle(.orange) }
+                        Text(onward.destination).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer()
+                        if let p = onward.platform {
+                            Text("Plat \(p)").foregroundStyle(.secondary)
+                        } else if let p = onward.expectedPlatform {
+                            Text("Plat \(p)?").italic().foregroundStyle(.tertiary)
+                                .accessibilityLabel("Expected platform \(p)")
+                        }
+                    }
+                    .font(.footnote)
+                    .padding(.leading, 20)
+                }
             }
             Text("Updated \(Text(state.updatedDate, style: .time))")
                 .font(.caption)

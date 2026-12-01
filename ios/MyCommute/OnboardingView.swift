@@ -43,15 +43,16 @@ struct OnboardingView: View {
                     } label: {
                         LabeledContent("Train to", value: draft.workStation?.name ?? "Choose")
                     }
+                    ChangeRows(config: $draft)
                     if let a = draft.homeStation, let b = draft.workStation, a.network != b.network {
-                        Text("Pick two National Rail stations, or two Tube/DLR stations. Journeys that change between them aren't supported yet.")
+                        Text("Pick two National Rail stations, or two Tube/DLR stations. Journeys that switch between them aren't supported yet.")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
                 } header: {
                     Text("2 · Your train")
                 } footer: {
-                    Text("National Rail (including the Elizabeth line and Overground), the Tube and the DLR.")
+                    Text("National Rail (including the Elizabeth line and Overground), the Tube and the DLR. If you change trains on the way, add where once both stations are set.")
                 }
 
                 Section {

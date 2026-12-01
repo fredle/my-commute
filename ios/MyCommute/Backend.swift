@@ -19,6 +19,7 @@ enum Backend {
             let direction: CommuteDirection
             let fromName: String
             let toName: String
+            let viaName: String?
         }
 
         var activityAttributes: CommuteAttributes {
@@ -26,7 +27,8 @@ enum Backend {
                 commuteId: attributes.commuteId,
                 direction: attributes.direction,
                 fromName: attributes.fromName,
-                toName: attributes.toName
+                toName: attributes.toName,
+                viaName: attributes.viaName
             )
         }
     }

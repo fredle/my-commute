@@ -34,7 +34,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("Train") {
+                Section {
                     NavigationLink {
                         StationPicker(title: "Station near home", near: store.config.home, station: $store.config.homeStation)
                     } label: {
@@ -44,6 +44,13 @@ struct SettingsView: View {
                         StationPicker(title: "Station near work", near: store.config.work, station: $store.config.workStation)
                     } label: {
                         LabeledContent("Train to", value: store.config.workStation?.name ?? "Not set")
+                    }
+                    ChangeRows(config: $store.config)
+                } header: {
+                    Text("Train")
+                } footer: {
+                    if store.config.canChange {
+                        Text("Change trains on the way? Pick where, and each train you could take shows the connection after it.")
                     }
                 }
 
