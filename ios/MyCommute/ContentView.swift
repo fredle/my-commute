@@ -154,7 +154,11 @@ struct CommuteSummary: View {
             Label(state.headline, systemImage: state.hasProblems ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.headline)
                 .foregroundStyle(state.hasProblems ? Color.orange : Color.green)
+            if let plan = state.plan { Text(plan).fontWeight(.semibold) }
             ForEach(state.problems, id: \.self) { Text($0) }
+            if let advice = state.advice {
+                Label(advice, systemImage: "lightbulb.fill").font(.footnote)
+            }
             if let drive = state.driveMinutes {
                 Label("\(drive) min \(state.travelMode.noun)", systemImage: state.travelMode.symbol)
             }

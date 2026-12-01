@@ -52,6 +52,8 @@ one upstream call.
 | `RAIL_DATA_API_KEY` | for National Rail | The **consumer key** of your LDBWS subscription (not the secret). Without it, National Rail routes fall back to TfL's live times, which cover only stations on the Elizabeth line and Overground; other routes show "No live times for this route yet". |
 | `RAIL_DATA_LDBWS_URL` | no | Defaults to `https://api1.raildata.org.uk/1010-live-departure-board-dep1_2/LDBWS/api/20220120`. Check it against the product's Specification tab. |
 | `TFL_APP_KEY` | no | From api-portal.tfl.gov.uk. |
+| `APP_ATTEST` | no | `log` (default): Apple App Attest is checked and reported but never blocks. `required`: installs that haven't attested are refused. `off`. Needs `data/apple-app-attest-root.pem`. |
+| `ANTHROPIC_API_KEY` | no | Turns on the AI layer (`src/advisor.ts`): one practical sentence about a new problem, from the problem text and train times only. `ADVICE_MODEL` overrides the model (default `claude-haiku-5-5`). Cached, capped at 120 calls an hour, and never delays a push. |
 | `DATABASE_PATH` | no | Default `commute.db`; `/data/commute.db` in Docker. |
 | `PORT` | no | Default 8080. |
 

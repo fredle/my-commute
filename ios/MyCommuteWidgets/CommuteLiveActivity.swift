@@ -92,7 +92,11 @@ struct CommuteDetails: View {
             Label(state.headline, systemImage: state.hasProblems ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.headline)
                 .foregroundStyle(state.hasProblems ? Color.orange : Color.green)
+            if let plan = state.plan { Text(plan).font(.subheadline.weight(.semibold)).lineLimit(3) }
             ForEach(state.problems.prefix(3), id: \.self) { Text($0).font(.subheadline).lineLimit(2) }
+            if let advice = state.advice {
+                Label(advice, systemImage: "lightbulb.fill").font(.footnote).lineLimit(2)
+            }
             HStack(spacing: 16) {
                 if direction == .toWork {
                     drive

@@ -78,6 +78,11 @@ export class Store implements PlatformHistory {
         UNIQUE (user_id, direction, day_key)
       );
       CREATE INDEX IF NOT EXISTS commutes_running ON commutes (ended);
+      CREATE TABLE IF NOT EXISTS presence (
+        user_id TEXT PRIMARY KEY,
+        at_work INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS attest_keys (
         user_id TEXT PRIMARY KEY,
         key_id TEXT NOT NULL,
@@ -115,6 +120,24 @@ export class Store implements PlatformHistory {
   deleteUser(id: string): void {
     this.db.prepare("DELETE FROM users WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM attest_keys WHERE user_id = ?").run(id);
+    this.db.prepare("DELETE FROM presence WHERE user_id = ?").run(id);
+  }
+
+  /** Whether the phone says it is at work, and when it last said so. */
+  setPresence(userId: string, atWork: boolean, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO presence (user_id, at_work, updated) VALUES (?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET at_work = excluded.at_work, updated = excluded.updated`,
+      )
+      .run(userId, atWork ? 1 : 0, now);
+  }
+
+  getPresence(userId: string): { atWork: boolean; updated: number } | null {
+    const row = this.db.prepare("SELECT at_work, updated FROM presence WHERE user_id = ?").get(userId) as
+      | { at_work: number; updated: number }
+      | undefined;
+    return row ? { atWork: row.at_work === 1, updated: row.updated } : null;
   }
 
   /** The App Attest key an install proved it holds. A new attestation replaces the old key. */

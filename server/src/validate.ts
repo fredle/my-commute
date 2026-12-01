@@ -95,6 +95,7 @@ export function userConfig(body: unknown): UserConfig {
     schedule: o.schedule.map(scheduleEntry),
     slowDriveMinutes: num(o.slowDriveMinutes, "slowDriveMinutes", 1, 120),
     travel: o.travel == null ? "drive" : (travels.find((t) => t === o.travel) ?? invalidTravel()),
+    requireAtWork: o.requireAtWork === true,
     walkMinutes: num(o.walkMinutes, "walkMinutes", 0, 60),
     skipBankHolidays: o.skipBankHolidays === true,
     bankHolidayRegion,

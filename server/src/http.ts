@@ -163,6 +163,14 @@ export function createApi(deps: ApiDeps) {
     const config = store.getUser(user);
     if (!config) throw new HttpFailure(409, "Send your settings (PUT /v1/me) first");
 
+    // The phone crossed the work geofence: the return commute starts only while it's there.
+    if (path === "/v1/presence" && method === "PUT") {
+      const body = (await readJson(req)) as { atWork?: unknown } | null;
+      if (typeof body?.atWork !== "boolean") throw new HttpFailure(400, "atWork must be true or false");
+      store.setPresence(user, body.atWork, Date.now());
+      return { ok: true };
+    }
+
     if (path === "/v1/status" && method === "GET") {
       const direction = validate.direction(url.searchParams.get("direction"));
       return await commutes.compute(config, direction, "beforeLeaving");

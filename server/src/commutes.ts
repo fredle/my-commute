@@ -2,12 +2,13 @@
 // from here (the phone reports where it is; it never edits the activity itself),
 // so there is a single source of truth.
 import { randomUUID } from "node:crypto";
+import type { Advisor } from "./advisor.ts";
 import { endPayload, startPayload, updatePayload, type Apns, type Alert, type PushResult } from "./apns.ts";
 import { bankHolidays } from "./bankHolidays.ts";
 import type { CommuteRow, Store } from "./db.ts";
 import type { DriveTimes } from "./drive.ts";
 import type { Health } from "./health.ts";
-import { makeState, needs, newProblems, sameContent } from "./logic.ts";
+import { clock, makeState, needs, newProblems, planKey, sameContent } from "./logic.ts";
 import { applyHistory } from "./platforms.ts";
 import * as nationalRail from "./rail/nationalRail.ts";
 import type { NationalRailConfig } from "./rail/nationalRail.ts";
@@ -20,6 +21,8 @@ import type { ActivityAttributes, ContentState, Direction, DriveEstimate, Stage,
 const REFRESH_SECONDS = 120;
 /** Push even an unchanged state this often, so the Lock Screen never looks stale. */
 const HEARTBEAT_SECONDS = 300;
+/** "At work" is believed this long after the phone last said so (it only reports crossings). */
+const PRESENCE_HOURS = 16;
 
 export interface Deps {
   store: Store;
@@ -29,6 +32,8 @@ export interface Deps {
   tfl: TflConfig;
   /** Feeds the uptime check; optional so tests can leave it out. */
   health?: Health;
+  /** The AI layer; absent unless an API key is set. */
+  advisor?: Advisor;
   log: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -206,6 +211,9 @@ export class Commutes {
     for (const user of this.deps.store.schedulableUsers()) {
       const holidays = user.config.skipBankHolidays ? await bankHolidays(user.config.bankHolidayRegion) : new Set<string>();
       for (const entry of dueEntries(user.config, now, holidays)) {
+        // The way home starts only from the office. If the phone isn't there yet (or has
+        // left already), skip; it can still start later in the grace window if it arrives.
+        if (entry.direction === "toHome" && user.config.requireAtWork && !this.atWork(user.id, now)) continue;
         await this.startScheduled(user.id, user.config, entry.direction, now).catch((e: unknown) =>
           this.deps.log("scheduled start failed", { error: String(e) }),
         );
@@ -235,7 +243,11 @@ export class Commutes {
     for (const running of this.deps.store.runningCommutesFor(userId)) {
       if (running.id !== id) await this.end(running, now);
     }
-    const state = await this.compute(config, direction, "beforeLeaving", now);
+    const state = await this.withAdvice(
+      await this.compute(config, direction, "beforeLeaving", now),
+      null,
+      `${attributes.fromName} → ${attributes.toName}${attributes.viaName ? ` via ${attributes.viaName}` : ""}`,
+    );
     const alert = startAlert(attributes, state);
     const result = await this.push(
       config.apnsEnvironment,
@@ -257,6 +269,31 @@ export class Commutes {
     const result = await this.deps.apns!.send(...args);
     if (!result.gone) this.deps.health?.push(result.ok, result.reason ?? (result.status ? `HTTP ${result.status}` : ""));
     return result;
+  }
+
+  private atWork(userId: string, now: Date): boolean {
+    const p = this.deps.store.getPresence(userId);
+    return p !== null && p.atWork && now.getTime() - p.updated < PRESENCE_HOURS * 3_600_000;
+  }
+
+  /** Adds the AI layer's one-liner when there is a problem to advise on, reusing the last while it stands. */
+  private async withAdvice(state: ContentState, previous: ContentState | null, route: string): Promise<ContentState> {
+    const advisor = this.deps.advisor;
+    if (!advisor || state.problems.length === 0) return { ...state, advice: null };
+    if (previous?.advice && JSON.stringify(previous.problems) === JSON.stringify(state.problems)) {
+      return { ...state, advice: previous.advice };
+    }
+    const tz = "Europe/London";
+    const advice = await advisor.advise({
+      route,
+      stage: state.stage,
+      now: clock(state.updated, tz),
+      problems: state.problems,
+      trains: state.departures.map(
+        (d) => `${clock(d.time, tz)}${d.late ? ` (${d.late} min late)` : ""}${d.platform ? ` platform ${d.platform}` : ""}${d.onward ? `, then ${clock(d.onward.time, tz)} onward` : ""}`,
+      ),
+    });
+    return { ...state, advice };
   }
 
   /** The app reports the update token of an activity it now shows. */
@@ -306,13 +343,23 @@ export class Commutes {
 
   private async refresh(commute: CommuteRow, config: UserConfig, now: Date, force: boolean): Promise<void> {
     if (!commute.activityToken || !this.deps.apns) return;
-    const state = await this.compute(config, commute.direction, commute.stage, now, commute.lastState);
+    const route = journey(config, commute.direction);
+    const state = await this.withAdvice(
+      await this.compute(config, commute.direction, commute.stage, now, commute.lastState),
+      commute.lastState,
+      route ? `${route.legs[0]!.from.name} → ${route.legs[route.legs.length - 1]!.to.name}${route.via ? ` via ${route.via.name}` : ""}` : "",
+    );
     const changed = !commute.lastState || !sameContent(commute.lastState, state);
     const heartbeat = now.getTime() - commute.lastPush >= HEARTBEAT_SECONDS * 1000;
     if (!force && !changed && !heartbeat) return;
 
     const fresh = newProblems(commute.lastState, state);
-    const alert: Alert | null = fresh.length > 0 ? { title: "Commute problem", body: fresh.join("\n") } : null;
+    let alert: Alert | null =
+      fresh.length > 0 ? { title: "Commute problem", body: [...fresh, state.advice].filter(Boolean).join("\n") } : null;
+    // No new problem, but the trains on offer changed or it's now time to go.
+    if (!alert && commute.lastState && state.stage === "beforeLeaving" && state.plan && planKey(commute.lastState) !== planKey(state)) {
+      alert = { title: state.leaveNow ? "Leave now" : "Your plan changed", body: state.plan };
+    }
     const result = await this.push(
       config.apnsEnvironment,
       commute.activityToken,
@@ -337,10 +384,11 @@ function sec(d: Date): number {
 }
 
 function emptyState(stage: Stage, now: Date): ContentState {
-  return { problems: [], departures: [], driveMinutes: null, travel: "drive", stage, changeAt: null, updated: sec(now) };
+  return { problems: [], departures: [], driveMinutes: null, travel: "drive", plan: null, leaveNow: false, advice: null, stage, changeAt: null, updated: sec(now) };
 }
 
 function startAlert(a: ActivityAttributes, state: ContentState): Alert {
-  const title = a.direction === "toWork" ? "Commute to work" : "Commute home";
-  return { title, body: state.problems[0] ?? `${a.fromName} → ${a.toName}: all clear` };
+  const title = state.leaveNow ? "Leave now" : a.direction === "toWork" ? "Commute to work" : "Commute home";
+  const body = [state.plan ?? state.problems[0], state.advice].filter(Boolean).join("\n");
+  return { title, body: body || `${a.fromName} → ${a.toName}: all clear` };
 }

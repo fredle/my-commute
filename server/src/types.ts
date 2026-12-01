@@ -44,6 +44,11 @@ export interface UserConfig {
   /** Minutes needed to get from one train to the next at `changeStation`; read as `?? 5`. */
   changeMinutes?: number;
   schedule: ScheduleEntry[];
+  /**
+   * The phone reports when it's at work, and the return commute starts only when it is.
+   * Off when the app can't track location (no "Always" permission).
+   */
+  requireAtWork?: boolean;
   /** A drive this many minutes slower than it is with no traffic counts as a problem. */
   slowDriveMinutes: number;
   /** How you get to the station near home and back; read as `?? "drive"`. */
@@ -92,6 +97,12 @@ export interface ContentState {
   /** Minutes for the leg between home and the station, by whichever way `travel` says. */
   driveMinutes: number | null;
   travel: Travel;
+  /** What to do and what you'll catch, e.g. "Leave now: 10 min walk, you'll make the 17:33 or 17:44." */
+  plan: string | null;
+  /** The plan says go now: the app calls it "Leave now". */
+  leaveNow: boolean;
+  /** One line from the AI layer about a problem, when there is one (advisor.ts). */
+  advice: string | null;
   stage: Stage;
   /** Unix seconds you reach the change station (on the train you're on, or the first you could catch). */
   changeAt: number | null;

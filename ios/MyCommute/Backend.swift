@@ -59,6 +59,11 @@ enum Backend {
         let _: Empty = try await send("PUT", "/v1/me", body: config, signed: true)
     }
 
+    /// Whether the phone is at work, so the way home starts only from the office.
+    static func putPresence(atWork: Bool) async throws {
+        let _: Empty = try await send("PUT", "/v1/presence", body: ["atWork": atWork])
+    }
+
     /// A one-time challenge to attest against; nil when the server has App Attest off.
     static func attestChallenge() async throws -> String? {
         struct Challenge: Decodable { let challenge: String }

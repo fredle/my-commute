@@ -10,6 +10,11 @@ export const PARK_MINUTES: Record<Travel, number> = { drive: 5, cycle: 3, walk: 
 export const PLATFORM_MINUTES = 2;
 /** A train at least this late is called out. */
 export const LATE_MINUTES = 5;
+/** Leaving within this long of the latest you can is "leave now". */
+const NOW_SLACK_MINUTES = 4;
+/** Heavier traffic than usual by this much is worth saying so when it costs you a train. */
+const TRAFFIC_NOTE_MINUTES = 3;
+const NOUN: Record<Travel, string> = { drive: "drive", cycle: "ride", walk: "walk" };
 /** Only trains leaving within this window are checked for cancellations and delays. */
 const WATCH_MINUTES = 30;
 
@@ -160,9 +165,24 @@ export function makeState(input: StateInput): ContentState {
       });
       const arrive = departures[0]?.arrive ?? null;
       if (arrive !== null) problems.push(...inspect(second, arrive + change.minutes * 60, timeZone, change.name).problems);
+
+      // A late first train that costs you the connection you'd planned on.
+      const d0 = departures[0];
+      if (d0?.arrive != null && d0.onward && (d0.late ?? 0) >= LATE_MINUTES) {
+        const late = d0.late as number;
+        const planned = options.find((s) => (s.expected as number) >= d0.arrive! - late * 60 + change.minutes * 60);
+        if (planned && (planned.expected as number) < d0.onward.time) {
+          problems.push(
+            `🔁 The ${clock(d0.time - late * 60, timeZone)} running ${late} min late costs you the ${clock(planned.expected as number, timeZone)} at ${change.name}: ${clock(d0.onward.time, timeZone)} instead`,
+          );
+        }
+      }
     }
     changeAt = departures[0]?.arrive ?? null;
   }
+
+  const { plan, leaveNow } =
+    input.stage === "beforeLeaving" ? makePlan(input, departures) : { plan: null, leaveNow: false };
 
   const showDrive = drive !== null && needs(input.direction, input.stage, change !== null).drive;
   // Traffic only matters in a car.
@@ -175,10 +195,72 @@ export function makeState(input: StateInput): ContentState {
     departures,
     driveMinutes: showDrive ? drive.minutes : null,
     travel,
+    plan,
+    leaveNow,
+    advice: null,
     stage: input.stage,
     changeAt,
     updated: nowSec,
   };
+}
+
+/**
+ * The sentence the Lock Screen leads with before you set off: when to go and which
+ * trains that gets you. It says what traffic is costing you only when it costs a train,
+ * and names the change for journeys that have one.
+ */
+function makePlan(input: StateInput, departures: Departure[]): { plan: string | null; leaveNow: boolean } {
+  const first = departures[0];
+  if (!first) return { plan: null, leaveNow: false };
+  const { timeZone, drive } = input;
+  const nowSec = Math.floor(input.now.getTime() / 1000);
+  const c = (t: number) => clock(t, timeZone);
+  const travel = input.travel ?? "drive";
+  const via = input.change?.name ?? null;
+
+  // The latest you can set off and still make the first train.
+  const leaveBy = first.time - minutesToPlatform(input) * 60;
+  const leaveNow = leaveBy - nowSec < NOW_SLACK_MINUTES * 60;
+
+  const one = (d: Departure) => (via && d.onward ? `${c(d.time)} (change at ${via} for the ${c(d.onward.time)})` : c(d.time));
+  const second = departures[1];
+  const trains = `the ${one(first)}${second ? ` or ${one(second)}` : ""}`;
+
+  let leg: string | null = null;
+  if (input.direction === "toWork") {
+    if (drive) leg = `${drive.minutes} min ${NOUN[travel]}`;
+  } else if (input.walkMinutes > 0) {
+    leg = `${input.walkMinutes} min walk`;
+  }
+
+  // Heavier traffic that costs you the train you'd usually catch.
+  if (input.direction === "toWork" && travel === "drive" && drive && input.train) {
+    const extra = drive.minutes - drive.usualMinutes;
+    const usualReady = nowSec + (drive.usualMinutes + PARK_MINUTES.drive) * 60;
+    const usual = input.train.services
+      .filter((s) => !s.cancelled && s.expected !== null && Math.max(s.scheduled, s.expected) >= usualReady)
+      .sort((a, b) => (a.expected as number) - (b.expected as number))[0];
+    if (extra >= TRAFFIC_NOTE_MINUTES && usual && (usual.expected as number) < first.time) {
+      const wait = Math.round((leaveBy - nowSec) / 60);
+      const cost = `Traffic is heavier (+${extra} min): you'll miss the ${c(usual.expected as number)} and make ${trains}.`;
+      if (leaveNow) return { leaveNow, plan: `Leave now. ${cost}` };
+      // Setting off now means standing at the station until the train.
+      if (wait >= 5) return { leaveNow, plan: `${cost} Leave by ${c(leaveBy)}, or wait ${wait} min at the station if you go now.` };
+      return { leaveNow, plan: `Leave by ${c(leaveBy)}. ${cost}` };
+    }
+  }
+
+  if (leaveNow) return { leaveNow, plan: leg ? `Leave now: ${leg}, you'll make ${trains}.` : `Leave now for ${trains}.` };
+  return { leaveNow, plan: `Leave by ${c(leaveBy)}${leg ? ` (${leg})` : ""} for ${trains}.` };
+}
+
+/** What a plan alert compares: the trains on offer and whether it's time to go, not the wording. */
+export function planKey(state: ContentState | null): string {
+  if (!state) return "";
+  return `${state.leaveNow}|${state.departures
+    .slice(0, 2)
+    .map((d) => `${d.time}:${d.onward?.time ?? ""}`)
+    .join(",")}`;
 }
 
 /** Same content, ignoring when it was worked out. */

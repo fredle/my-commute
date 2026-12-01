@@ -1,5 +1,6 @@
 // Entry point: reads settings from the environment, serves the API and runs the
 // scheduler. See server/README.md for the variables.
+import { Advisor } from "./advisor.ts";
 import { Apns } from "./apns.ts";
 import { AppAttest, type AttestMode } from "./attest.ts";
 import { Commutes } from "./commutes.ts";
@@ -56,6 +57,11 @@ const nationalRail = optional(
 const tfl = { appKey: env.TFL_APP_KEY ?? null };
 
 const health = new Health();
+const advisor = optional(
+  ["ANTHROPIC_API_KEY"],
+  () => new Advisor(env.ANTHROPIC_API_KEY!, env.ADVICE_MODEL ?? "claude-haiku-5-5", log),
+  "AI advice",
+);
 
 // App Attest. `log` (the default) checks and reports but never blocks, so it can be
 // watched working on a real phone first; `required` turns it into a gate; `off` is off.
@@ -82,7 +88,7 @@ const attest =
         "App Attest",
       ) ?? undefined;
 if (attest) log("App Attest on", { mode: attest.mode });
-const commutes = new Commutes({ store, apns, drive, nationalRail, tfl, health, log });
+const commutes = new Commutes({ store, apns, drive, nationalRail, tfl, health, advisor: advisor ?? undefined, log });
 const server = createApi({ store, commutes, tfl, health, attest, log });
 const port = Number(env.PORT ?? 8080);
 server.listen(port, () => log("listening", { port }));

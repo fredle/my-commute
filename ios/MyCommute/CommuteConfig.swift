@@ -125,6 +125,8 @@ struct ServerConfig: Encodable {
     var changeStation: Station?
     var changeMinutes: Int
     var travel: String
+    /// The way home starts only while the phone is at work (needs "Always" location).
+    var requireAtWork: Bool
     var schedule: [Entry]
     var slowDriveMinutes: Int
     var walkMinutes: Int
@@ -134,7 +136,8 @@ struct ServerConfig: Encodable {
     var pushToStartToken: String?
     var apnsEnvironment: String
 
-    init(_ config: CommuteConfig, pushToStartToken: String?) {
+    init(_ config: CommuteConfig, pushToStartToken: String?, requireAtWork: Bool) {
+        self.requireAtWork = requireAtWork
         timeZone = TimeZone.current.identifier
         // About 100 m: plenty for a drive time, and not your front door.
         home = config.home.map {
@@ -232,7 +235,9 @@ final class ConfigStore: ObservableObject {
     func sync() async {
         guard config.isComplete else { return }
         do {
-            try await Backend.putConfig(ServerConfig(config, pushToStartToken: pushToStartToken))
+            try await Backend.putConfig(
+                ServerConfig(config, pushToStartToken: pushToStartToken, requireAtWork: Geofences.shared.hasAlways)
+            )
             syncError = nil
         } catch {
             syncError = "Couldn't reach the server, so scheduled alerts may be out of date. \(error.localizedDescription)"

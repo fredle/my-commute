@@ -114,6 +114,12 @@ struct CommuteAttributes: ActivityAttributes {
         /// Nil from an older server, which only knew driving.
         var travel: TravelMode?
         var travelMode: TravelMode { travel ?? .drive }
+        /// What to do and what you'll catch, e.g. "Leave now: 10 min walk, you'll make the 17:33 or 17:44."
+        var plan: String?
+        /// The plan says go now.
+        var leaveNow: Bool?
+        /// One line from the server's AI layer about a problem, when it has something useful to add.
+        var advice: String?
         var stage: CommuteStage
         /// Unix seconds you reach the change station, if the journey has one.
         var changeAt: Double?
@@ -129,7 +135,7 @@ struct CommuteAttributes: ActivityAttributes {
             case .atStation: return hasProblems ? "Problem" : "At the station"
             case .onTrain: return "On the train"
             case .arrived: return "Arrived"
-            case .beforeLeaving: return hasProblems ? "Problem" : "All clear"
+            case .beforeLeaving: return hasProblems ? "Problem" : (leaveNow == true ? "Leave now" : "All clear")
             }
         }
     }

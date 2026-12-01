@@ -94,6 +94,9 @@ final class Geofences: NSObject, ObservableObject, CLLocationManagerDelegate {
         case .unsatisfied: entered = false
         default: return
         }
+        // Whether you're at work matters even with no commute running: the way home
+        // starts only from the office.
+        if region == .work { try? await Backend.putPresence(atWork: entered) }
         // Only a running commute cares; the server ignores moves that don't fit its stage.
         guard let activity = Activity<CommuteAttributes>.activities.first(where: { $0.activityState == .active }) else { return }
         _ = try? await Backend.reportRegion(commuteId: activity.attributes.commuteId, region: region.rawValue, entered: entered)
@@ -122,7 +125,11 @@ final class Geofences: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
-        Task { @MainActor in self.authorization = status }
+        Task { @MainActor in
+            self.authorization = status
+            // The server needs to know whether it can rely on us to say when we're at work.
+            await ConfigStore.shared.sync()
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
