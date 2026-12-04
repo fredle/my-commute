@@ -1,5 +1,6 @@
 // Entry point: reads settings from the environment, serves the API and runs the
 // scheduler. See server/README.md for the variables.
+import { Analytics } from "./analytics.ts";
 import { Advisor } from "./advisor.ts";
 import { Analyst } from "./analyse.ts";
 import { Apns } from "./apns.ts";
@@ -10,8 +11,10 @@ import { DriveTimes } from "./drive.ts";
 import { Health } from "./health.ts";
 import { createApi } from "./http.ts";
 import { loadP8 } from "./jwt.ts";
+import { COMMUTE_METRICS } from "./metrics.ts";
 
 import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 // A secret can be given directly (APNS_PRIVATE_KEY) or as a file path (APNS_PRIVATE_KEY_FILE),
 // which suits multi-line .p8 keys mounted into a container. A file that isn't there yet
@@ -35,7 +38,8 @@ function optional<T>(names: string[], make: () => T, what: string): T | null {
 }
 
 const teamId = env.APPLE_TEAM_ID ?? "";
-const store = new Store(env.DATABASE_PATH ?? "commute.db");
+const databasePath = env.DATABASE_PATH ?? "commute.db";
+const store = new Store(databasePath);
 
 const apns = optional(
   ["APPLE_TEAM_ID", "APNS_KEY_ID", "APNS_PRIVATE_KEY", "APP_BUNDLE_ID"],
@@ -56,6 +60,11 @@ const nationalRail = optional(
   "National Rail departures",
 );
 const tfl = { appKey: env.TFL_APP_KEY ?? null };
+
+// Usage metrics live in their own file next to the data (see analytics.ts).
+const analytics = new Analytics(join(dirname(databasePath), "analytics.db"), { app: "commute", metrics: COMMUTE_METRICS, log });
+analytics.gauge("devices_total", () => store.countUsers());
+analytics.gauge("commutes_running", () => store.runningCommutes().length);
 
 const health = new Health();
 if (!apns) health.note("apns", "Live Activity pushes are switched off: the APNs key or settings are missing");
@@ -96,8 +105,8 @@ const attest =
         "App Attest",
       ) ?? undefined;
 if (attest) log("App Attest on", { mode: attest.mode });
-const commutes = new Commutes({ store, apns, drive, nationalRail, tfl, health, advisor: advisor ?? undefined, log });
-const server = createApi({ store, commutes, tfl, health, attest, analyst: analyst ?? undefined, log });
+const commutes = new Commutes({ store, apns, drive, nationalRail, tfl, health, advisor: advisor ?? undefined, analytics, log });
+const server = createApi({ store, commutes, tfl, health, attest, analyst: analyst ?? undefined, analytics, analyticsToken: env.ANALYTICS_TOKEN, log });
 const port = Number(env.PORT ?? 8080);
 server.listen(port, () => log("listening", { port }));
 
@@ -127,6 +136,7 @@ function shutdown(): void {
   server.close();
   apns?.close();
   store.close();
+  analytics.close();
   process.exit(0);
 }
 process.on("SIGTERM", shutdown);

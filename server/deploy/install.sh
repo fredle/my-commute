@@ -28,6 +28,21 @@ for key in apns maps; do
   [ -f "secrets/$key.p8" ] || echo "Note: secrets/$key.p8 is missing; that feature stays off." >&2
 done
 
+# One analytics token per host, shared by every backend and the admin dashboard, which
+# reads GET /internal/analytics with it. Created once; kept in this app's .env.
+TOKEN_FILE=/srv/apps/.analytics-token
+if [ ! -s "$TOKEN_FILE" ]; then
+  (umask 077; head -c 32 /dev/urandom | base64 | tr -d '/+=\n' > "$TOKEN_FILE")
+fi
+chown root "$TOKEN_FILE"
+chmod 600 "$TOKEN_FILE"
+ANALYTICS_TOKEN=$(tr -d '\r\n ' < "$TOKEN_FILE")
+if grep -q '^ANALYTICS_TOKEN=' .env; then
+  [ "$(sed -n 's/^ANALYTICS_TOKEN=//p' .env | tr -d '"\r ')" = "$ANALYTICS_TOKEN" ] || sed -i "s|^ANALYTICS_TOKEN=.*|ANALYTICS_TOKEN=$ANALYTICS_TOKEN|" .env
+else
+  printf '\nANALYTICS_TOKEN=%s\n' "$ANALYTICS_TOKEN" >> .env
+fi
+
 DOMAIN=$(sed -n 's/^COMMUTE_DOMAIN=//p' .env | tr -d '"\r ')
 [ -n "$DOMAIN" ] || { echo "Set COMMUTE_DOMAIN in $APP/deploy/.env" >&2; exit 1; }
 

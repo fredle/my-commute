@@ -218,6 +218,10 @@ export class Store implements PlatformHistory {
     return row ? toCommute(row) : null;
   }
 
+  countUsers(): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n);
+  }
+
   runningCommutes(): CommuteRow[] {
     return (this.db.prepare("SELECT * FROM commutes WHERE ended IS NULL").all() as unknown as RawCommute[]).map(toCommute);
   }

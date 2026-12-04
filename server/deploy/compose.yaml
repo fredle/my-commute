@@ -18,7 +18,9 @@ services:
       - ./secrets:/run/secrets:ro
     networks:
       web:
-        aliases: [commute]
+        # "commute" is what the tunnel uses; "my-commute" is the app-record slug the admin
+        # dashboard collector resolves (http://my-commute:8080/internal/analytics).
+        aliases: [commute, my-commute]
     mem_limit: 384m
 
 networks:

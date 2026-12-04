@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { AnalyseFailure, type Analyst } from "./analyse.ts";
+import type { Analytics } from "./analytics.ts";
 import { AttestFailure, type AppAttest } from "./attest.ts";
 import type { Commutes } from "./commutes.ts";
 import type { Store } from "./db.ts";
@@ -19,6 +20,10 @@ export interface ApiDeps {
   health?: Health;
   attest?: AppAttest;
   analyst?: Analyst;
+  /** Usage metrics, served at GET /internal/analytics. */
+  analytics?: Analytics;
+  /** ANALYTICS_TOKEN: bearer token for that route (404 when unset). */
+  analyticsToken?: string;
   log: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -61,7 +66,8 @@ async function readJson(req: IncomingMessage, max = MAX_BODY): Promise<unknown> 
 }
 
 /** What App Attest refusing a request looks like to the app: 403, and "attest again" when that helps. */
-function attestRefusal(error: unknown): never {
+function attestRefusal(error: unknown, analytics?: Analytics): never {
+  if (error instanceof AttestFailure) analytics?.count("attest_failures");
   if (error instanceof AttestFailure) throw new HttpFailure(403, error.message, error.retry ? "attest-needed" : "attest-refused");
   throw error;
 }
@@ -113,6 +119,7 @@ export function createApi(deps: ApiDeps) {
     if (typeof ip === "string") ipLimit(ip);
     const user = userId(req);
     limit(user);
+    deps.analytics?.active("devices_active", user);
 
     // App Attest: get a challenge, then send Apple's attestation of a key made for it.
     if (path === "/v1/attest/challenge" && method === "GET") {
@@ -127,8 +134,10 @@ export function createApi(deps: ApiDeps) {
       }
       try {
         deps.attest.attest(user, body.keyId, body.attestation, body.challenge);
+        deps.analytics?.count("attest_ok");
       } catch (error) {
         if (!(error instanceof AttestFailure)) throw error;
+        deps.analytics?.count("attest_failures");
         deps.log("attestation failed", { mode: deps.attest.mode, reason: error.message });
         // Never blocks in log mode; the app carries on and the log shows what went wrong.
         throw new HttpFailure(400, error.message, error.retry ? "attest-retry" : "attest-failed");
@@ -138,7 +147,7 @@ export function createApi(deps: ApiDeps) {
     try {
       deps.attest?.requireAttested(user);
     } catch (error) {
-      attestRefusal(error);
+      attestRefusal(error, deps.analytics);
     }
 
     if (path === "/v1/stations" && method === "GET") {
@@ -155,10 +164,12 @@ export function createApi(deps: ApiDeps) {
         try {
           deps.attest?.checkRegistration(user, body, req.headers["x-app-assertion"]?.toString());
         } catch (error) {
-          attestRefusal(error);
+          attestRefusal(error, deps.analytics);
         }
         const config = validate.userConfig(parseJson(body));
+        const isNew = !store.getUser(user);
         store.putUser(user, config);
+        if (isNew) deps.analytics?.count("devices_new");
         return { ok: true };
       }
       if (method === "DELETE") {
@@ -183,6 +194,7 @@ export function createApi(deps: ApiDeps) {
     if (path === "/v1/setup/analyse" && method === "POST") {
       if (!deps.analyst) throw new HttpFailure(503, "AI analysis is switched off");
       const body = (await readJson(req, MAX_ANALYSE_BODY)) as { summary?: unknown } | null;
+      deps.analytics?.count("analyses");
       try {
         return { proposal: await deps.analyst.analyse(user, body?.summary) };
       } catch (error) {
@@ -229,7 +241,8 @@ export function createApi(deps: ApiDeps) {
     throw new HttpFailure(404, "Not found");
   }
 
-  return createServer((req, res) => {
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    if (deps.analytics?.serve(req, res, deps.analyticsToken)) return;
     route(req, res)
       .then((result) => {
         if (result instanceof HttpFailure) throw result;
@@ -245,5 +258,7 @@ export function createApi(deps: ApiDeps) {
         const code = error instanceof HttpFailure ? error.code : null;
         res.end(JSON.stringify({ error: status === 500 ? "Server error" : (error as Error).message, ...(code ? { code } : {}) }));
       });
-  });
+  };
+  // Every request feeds the HTTP health numbers (not the analytics route itself).
+  return createServer(deps.analytics ? deps.analytics.wrap(handler) : handler);
 }

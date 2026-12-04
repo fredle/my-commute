@@ -3,6 +3,7 @@
 // so there is a single source of truth.
 import { randomUUID } from "node:crypto";
 import type { Advisor } from "./advisor.ts";
+import type { Analytics } from "./analytics.ts";
 import { endPayload, startPayload, updatePayload, type Apns, type Alert, type PushResult } from "./apns.ts";
 import { bankHolidays } from "./bankHolidays.ts";
 import type { CommuteRow, Store } from "./db.ts";
@@ -36,6 +37,8 @@ export interface Deps {
   health?: Health;
   /** The AI layer; absent unless an API key is set. */
   advisor?: Advisor;
+  /** Usage metrics; absent in most tests. */
+  analytics?: Analytics;
   log: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -205,6 +208,7 @@ export class Commutes {
     // Starting a new one replaces any that is running.
     for (const running of this.deps.store.runningCommutesFor(userId)) await this.end(running, now);
     const state = await this.compute(config, direction, "beforeLeaving", now);
+    this.deps.analytics?.count("commutes_manual");
     this.deps.store.insertCommute({
       id,
       userId,
@@ -266,6 +270,7 @@ export class Commutes {
       ended: null,
     });
     if (!inserted) return; // Already started today.
+    this.deps.analytics?.count("commutes_scheduled");
 
     for (const running of this.deps.store.runningCommutesFor(userId)) {
       if (running.id !== id) await this.end(running, now);
@@ -302,6 +307,7 @@ export class Commutes {
   /** Sends a push and tells the health check how it went. A dead phone token says nothing about us. */
   private async push(...args: Parameters<Apns["send"]>): Promise<PushResult> {
     const result = await this.deps.apns!.send(...args);
+    this.deps.analytics?.count(result.ok ? "pushes_sent" : "pushes_failed");
     if (!result.gone) this.deps.health?.push(result.ok, result.reason ?? (result.status ? `HTTP ${result.status}` : ""));
     return result;
   }
@@ -321,6 +327,7 @@ export class Commutes {
       return { ...state, advice: previous.advice };
     }
     const tz = "Europe/London";
+    this.deps.analytics?.count("advice_requests");
     const advice = await advisor.advise({
       route,
       stage: state.stage,

@@ -147,6 +147,14 @@ SHA-256.
 
 When the user previews and approves it, the app sends a small summary of their recorded commutes: per day, times, minutes and station names and codes, plus their current setup. It contains no coordinates, no user ID and no free text. The server validates it strictly, asks Claude (`ANALYSIS_MODEL`) to interpret it, validates and clamps the answer (a proposed change station must be one named in the summary) and returns it. Nothing is stored, cached or logged: only day and station counts, the status and the duration. The only state kept is an in-memory count of analyses per install for the daily limit.
 
+## Analytics
+
+Usage numbers for the admin dashboard, kept in `analytics.db` next to the commute database (`src/analytics.ts`, copied from the template; metric list in `src/metrics.ts`). Daily counters, hashed distinct-install "active" counts, gauges and HTTP health (requests, 4xx, 5xx, p50/p95). No personal data is stored: installs are counted by a salted hash of their already-hashed ID.
+
+Metrics: new and active devices, commutes started (in the app / on schedule), AI advice requests, AI setup analyses, pushes sent and failed, App Attest successes and failures, plus gauges for devices and running commutes. There are no subscriptions on the server (StoreKit stays on the phone), so no subscription events.
+
+`GET /internal/analytics` with `Authorization: Bearer $ANALYTICS_TOKEN` returns the report (404 when the token is unset). `deploy/install.sh` creates the host's shared `/srv/apps/.analytics-token` and writes it into `deploy/.env`. The dashboard collector fetches `http://my-commute:8080/internal/analytics` over the docker network, so `compose.yaml` aliases the service as both `commute` (the tunnel) and `my-commute` (the app-record slug).
+
 ## What's stored
 
 Per install: time zone, home rounded to 3 decimal places (about 100 m), the stations
